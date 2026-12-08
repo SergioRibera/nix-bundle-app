@@ -2284,9 +2284,10 @@ multicast discovery, or connections to other hosts on the LAN\.
 
  - macOS bundles: ` NSLocalNetworkUsageDescription ` from ` reason `\.
  - Windows (MSI, NSIS, per machine): an inbound firewall rule for
-   ` udp ` / ` tcp ` ports, removed on uninstall\.
+   ` udp ` / ` tcp ` ports, or for the whole program with ` anyPort `,
+   removed on uninstall\.
  - flatpak: ` --share=network `; snap: ` network `, plus ` network-bind `
-   when ports are declared\.
+   when ports or ` anyPort ` are declared\.
 
 
 
@@ -2299,6 +2300,31 @@ null or (submodule)
 
 ```nix
 null
+```
+
+
+
+## permissions\.network\.local\.anyPort
+
+
+
+The app also receives on ports picked at run time (a server on a
+free port, RTP sockets), which no port list can name\. Windows: the
+MSI and NSIS installers add one inbound firewall rule for the
+program on every port and protocol instead of the per-port rules
+(machine-wide installs only)\. snap: ` network-bind `\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
 ```
 
 
@@ -2479,8 +2505,6 @@ null
 
 ## productbuild\.conclusion
 
-
-
 Path to a conclusion screen file shown after install completes\.
 
 
@@ -2499,6 +2523,8 @@ null
 
 
 ## productbuild\.license
+
+
 
 Path to a license file shown on the License screen\.
 
