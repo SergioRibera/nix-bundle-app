@@ -39,6 +39,9 @@ let
   userInfo = lib.recursiveUpdate machineInfo {
     windows.scope = "perUser";
   };
+  anyPortInfo = lib.recursiveUpdate machineInfo {
+    permissions.network.local.anyPort = true;
+  };
 
   nsi =
     extra:
@@ -74,6 +77,23 @@ in
       grep -F ApplicationShortcutLink <<<"$shortcuts"
       grep -F DesktopShortcutLink <<<"$shortcuts"
       msiinfo export "$artifact" Directory | grep -F ProgramFiles64Folder
+    '';
+  };
+
+  # Ports picked at run time: one rule for the program, no port list.
+  windows-msi-any-port = e2e {
+    name = "windows-msi-any-port";
+    format = "msi";
+    drv = drvWin;
+    info = anyPortInfo;
+    target = winTarget;
+    expect = "hello-*-x64.msi";
+    probeInputs = [ pkgs.msitools ];
+    assertScript = ''
+      actions=$(msiinfo export "$artifact" CustomAction | tr -d '\r')
+      grep -F 'dir=in action=allow program="[INSTALLFOLDER]hello.exe"' <<<"$actions"
+      if grep -F localport <<<"$actions"; then exit 1; fi
+      grep -F "firewall delete rule" <<<"$actions"
     '';
   };
 
@@ -117,6 +137,7 @@ in
       {
         machine = nsi machineInfo;
         user = nsi userInfo;
+        anyPort = nsi anyPortInfo;
       }
       ''
         set -euo pipefail
@@ -132,11 +153,15 @@ in
         grep -qF 'InstallDir "$LOCALAPPDATA\Programs\hello"' "$user"
         test "$(grep -c '^ *SetShellVarContext current$' "$user")" -eq 2
         if grep -q 'HKLM\|netsh' "$user"; then exit 1; fi
+
+        grep -qF 'dir=in action=allow program="$INSTDIR' "$anyPort"
+        if grep -q 'localport' "$anyPort"; then exit 1; fi
+        grep -qF 'firewall delete rule' "$anyPort"
         touch $out
       '';
 }
 // lib.optionalAttrs canNsis {
-  # makensis accepts both scripts.
+  # makensis accepts the scripts.
   windows-nsis-user = e2e {
     name = "windows-nsis-user";
     format = "nsis";
@@ -151,6 +176,15 @@ in
     format = "nsis";
     drv = drvWin;
     info = machineInfo;
+    target = winTarget;
+    expect = "hello-*-x64-setup.exe";
+    assertScript = "true";
+  };
+  windows-nsis-any-port = e2e {
+    name = "windows-nsis-any-port";
+    format = "nsis";
+    drv = drvWin;
+    info = anyPortInfo;
     target = winTarget;
     expect = "hello-*-x64-setup.exe";
     assertScript = "true";

@@ -65,30 +65,33 @@ let
   assocComponent = fileAssociations.wixComponent meta;
   schemeComponent = urlSchemes.wixComponent meta;
 
-  # Inbound allow rules for the declared ports, added after the files land and
-  # dropped before they go. netsh comes from the system PATH (CustomAction
-  # type 50); rules need admin, so per-user installs get none.
+  # Inbound allow rules for the declared ports, or one for the program on any
+  # port, added after the files land and dropped before they go. netsh comes
+  # from the system PATH (CustomAction type 50); rules need admin, so per-user
+  # installs get none.
   local = meta.permissions.network.local;
   firewallRules = lib.optionals (local != null && !perUser) (
-    lib.optional (local.udp != [ ]) {
-      id = "Udp";
-      protocol = "UDP";
-      ports = local.udp;
-    }
-    ++ lib.optional (local.tcp != [ ]) {
-      id = "Tcp";
-      protocol = "TCP";
-      ports = local.tcp;
-    }
+    if local.anyPort then
+      [
+        {
+          id = "Any";
+          match = "";
+        }
+      ]
+    else
+      lib.optional (local.udp != [ ]) (portRule "Udp" "UDP" local.udp)
+      ++ lib.optional (local.tcp != [ ]) (portRule "Tcp" "TCP" local.tcp)
   );
+  portRule = id: protocol: ports: {
+    inherit id;
+    match = " protocol=${protocol} localport=${lib.concatMapStringsSep "," toString ports}";
+  };
   ruleName = esc meta.displayName;
   firewallXml = lib.optionalString (firewallRules != [ ]) ''
     <Property Id="NETSH" Value="netsh.exe"/>
     ${lib.concatMapStrings (r: ''
       <CustomAction Id="FirewallAdd${r.id}" Property="NETSH" Execute="deferred" Impersonate="no" Return="ignore"
-                    ExeCommand="advfirewall firewall add rule name=&quot;${ruleName}&quot; dir=in action=allow protocol=${r.protocol} localport=${
-                      lib.concatMapStringsSep "," toString r.ports
-                    } program=&quot;[INSTALLFOLDER]${esc meta.name}.exe&quot; enable=yes"/>
+                    ExeCommand="advfirewall firewall add rule name=&quot;${ruleName}&quot; dir=in action=allow${r.match} program=&quot;[INSTALLFOLDER]${esc meta.name}.exe&quot; enable=yes"/>
     '') firewallRules}
     <CustomAction Id="FirewallRemove" Property="NETSH" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="advfirewall firewall delete rule name=&quot;${ruleName}&quot;"/>

@@ -68,22 +68,20 @@ let
     Comments = win.arp.comments;
   };
 
-  # Same rules as the MSI: inbound allow for the declared ports, admin only.
+  # Same rules as the MSI: inbound allow for the declared ports, or for the
+  # program on any port, admin only.
   local = meta.permissions.network.local;
   firewallRules = lib.optionals (local != null && !perUser) (
-    lib.optional (local.udp != [ ]) {
-      protocol = "UDP";
-      ports = local.udp;
-    }
-    ++ lib.optional (local.tcp != [ ]) {
-      protocol = "TCP";
-      ports = local.tcp;
-    }
+    if local.anyPort then
+      [ "" ]
+    else
+      lib.optional (local.udp != [ ]) (portMatch "UDP" local.udp)
+      ++ lib.optional (local.tcp != [ ]) (portMatch "TCP" local.tcp)
   );
-  firewallAdd = lib.concatMapStrings (r: ''
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="''${DISPLAYNAME}" dir=in action=allow protocol=${r.protocol} localport=${
-      lib.concatMapStringsSep "," toString r.ports
-    } program="$INSTDIR\${exeRel}" enable=yes'
+  portMatch =
+    protocol: ports: " protocol=${protocol} localport=${lib.concatMapStringsSep "," toString ports}";
+  firewallAdd = lib.concatMapStrings (match: ''
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="''${DISPLAYNAME}" dir=in action=allow${match} program="$INSTDIR\${exeRel}" enable=yes'
   '') firewallRules;
   firewallRemove = lib.optionalString (firewallRules != [ ]) ''
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="''${DISPLAYNAME}"'

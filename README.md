@@ -202,7 +202,7 @@ info.permissions.network.local = { reason = "…"; udp = [ 7701 ]; tcp = [ ]; };
 | Install dir | `%ProgramFiles%\<installDirName>` | `%LOCALAPPDATA%\Programs\<installDirName>` |
 | Admin prompt | yes | no |
 | Registry, shortcuts, file associations | HKLM, all users | HKCU, current user |
-| `permissions.network.local` ports | inbound firewall rule per protocol, removed on uninstall | no rule (needs admin, warning at eval); Windows asks on first run |
+| `permissions.network.local` ports | inbound firewall rule per protocol, or one for the program on every port with `anyPort = true`, removed on uninstall | no rule (needs admin, warning at eval); Windows asks on first run |
 | `services` | installed | rejected at eval |
 
 `installDirName` and `msiUpgradeCode` moved to `windows.installDirName` and `windows.upgradeCode`; the old names still work and print a deprecation warning.

@@ -105,6 +105,7 @@ Per-OS overrides only fill gaps the generic struct can't express:
 | `macos.infoPlist` | darwin formats | Extra `Info.plist` keys (attrset), applied last. |
 | `macos.entitlements` | darwin signing | Entitlements attrset embedded in `sign.sh`; exclusive with `signing.darwin.entitlements`. |
 | `permissions.network.local.reason` | darwin formats | `NSLocalNetworkUsageDescription`; without it macOS blocks LAN traffic silently. |
+| `permissions.network.local.anyPort` | msi/nsis/snap | `true` when the app listens on ports picked at run time: one inbound firewall rule for the program on every port (replaces the per-port rules) in a `perMachine` Windows install; snap `network-bind`. |
 | `permissions.network.local.udp`, `.tcp` | msi/nsis/snap | Ports (list of int): inbound firewall rule in a `perMachine` Windows install; snap `network-bind`. Any `network.local` also adds flatpak `--share=network` and snap `network`. |
 | `appstream.{enable,releaseDate,screenshots,metadataLicense}` | linux formats | AppStream metainfo at `/usr/share/metainfo/<bundleId>.metainfo.xml`; on by default with `desktopEntries`. Without `releaseDate` no `<release>` is listed. |
 | `windows.upgradeCode` | msi | Pin a stable UUID for released MSIs. Leaving it derived from `bundleId` is fine for first release but locks you in. Was `msiUpgradeCode`. |

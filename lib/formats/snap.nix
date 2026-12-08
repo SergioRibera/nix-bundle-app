@@ -61,7 +61,9 @@ let
   plugs = lib.unique (
     sn.plugs
     ++ lib.optional (local != null) "network"
-    ++ lib.optional (local != null && (local.udp != [ ] || local.tcp != [ ])) "network-bind"
+    ++ lib.optional (
+      local != null && (local.udp != [ ] || local.tcp != [ ] || local.anyPort)
+    ) "network-bind"
   );
   plugsBlock = lib.concatMapStringsSep "\n" (p: "      - ${p}") plugs;
 

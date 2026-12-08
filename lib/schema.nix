@@ -945,6 +945,17 @@ let
         description = "TCP ports the app listens on; like `udp`.";
         example = [ 8080 ];
       };
+      anyPort = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          The app also receives on ports picked at run time (a server on a
+          free port, RTP sockets), which no port list can name. Windows: the
+          MSI and NSIS installers add one inbound firewall rule for the
+          program on every port and protocol instead of the per-port rules
+          (machine-wide installs only). snap: `network-bind`.
+        '';
+      };
     };
   };
 
@@ -1055,9 +1066,10 @@ let
 
         - macOS bundles: `NSLocalNetworkUsageDescription` from `reason`.
         - Windows (MSI, NSIS, per machine): an inbound firewall rule for
-          `udp` / `tcp` ports, removed on uninstall.
+          `udp` / `tcp` ports, or for the whole program with `anyPort`,
+          removed on uninstall.
         - flatpak: `--share=network`; snap: `network`, plus `network-bind`
-          when ports are declared.
+          when ports or `anyPort` are declared.
       '';
     };
   };
@@ -1529,7 +1541,7 @@ in
     warnings =
       let
         local = config.permissions.network.local;
-        ports = local != null && (local.udp != [ ] || local.tcp != [ ]);
+        ports = local != null && (local.udp != [ ] || local.tcp != [ ] || local.anyPort);
       in
       lib.optional
         (
@@ -1542,7 +1554,7 @@ in
           && config.windows.scope == "perUser"
         )
         (
-          "permissions.network.local ports get no firewall rules in a per-user install "
+          "permissions.network.local ports and anyPort get no firewall rules in a per-user install "
           + "(they need admin); Windows asks the user on first run instead."
         );
 
