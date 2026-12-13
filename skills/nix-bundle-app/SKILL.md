@@ -293,7 +293,7 @@ More detail per format: `references/formats.md`.
 ## How it works under the hood
 
 1. Walk `drv`'s runtime closure via `pkgs.closureInfo`.
-2. Copy every shared lib into `/opt/<name>/lib` (linux), `Contents/Frameworks` (darwin), next-to-`.exe` (windows), skipping base libs each target ships (libc, libm, libpthread, libdl, ld-linux, libSystem, libobjc, …).
+2. Copy shared libs into `/opt/<name>/lib` (linux), `Contents/Frameworks` (darwin), next-to-`.exe` (windows), skipping base libs each target ships (libc, libm, libpthread, libdl, ld-linux, libSystem, libobjc, …). Linux copies only the binaries' transitive `NEEDED` closure plus `info.dlopenLibs` (libraries opened with `dlopen`); `info.hostLibs` are never copied.
 3. Patch binaries — linux: `patchelf --set-interpreter` + `--set-rpath '$ORIGIN/../lib'`. darwin: `install_name_tool -change` rewrites `/nix/store/...` to `@executable_path/../Frameworks/<lib>`. windows: no patching.
 4. Generate manifest (control, spec, PKGINFO, Info.plist, Distribution xml, `.nsi`, `.wxs`, AppRun, …).
 5. Pack with the right tool (`dpkg-deb`, `rpmbuild`, `bsdtar+zstd`, `xorrisofs`, `makensis`, `wixl`, `xar+cpio+bomutils`, `mksquashfs`, `tar`, `zip`).

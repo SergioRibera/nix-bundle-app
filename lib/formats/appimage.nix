@@ -118,8 +118,9 @@ stdenv.mkDerivation {
     ${deps.copyBinaries drv "$AppDir/usr/bin"}
     ${deps.copyLinuxLibs {
       inherit drv;
+      binDir = "$AppDir/usr/bin";
       destLibDir = "$AppDir/usr/lib";
-      inherit (meta) hostLibs;
+      inherit (meta) hostLibs dlopenLibs;
     }}
     ${deps.copyResources drv "$AppDir/usr/share"}
 

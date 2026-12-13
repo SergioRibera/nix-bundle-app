@@ -71,8 +71,9 @@ let
     ${deps.copyBinaries drv "$stage/bin"}
     ${deps.copyLinuxLibs {
       inherit drv;
+      binDir = "$stage/bin";
       destLibDir = "$stage/lib";
-      inherit (meta) hostLibs;
+      inherit (meta) hostLibs dlopenLibs;
     }}
     if [ -d "${drv}/share" ]; then
       ${rsync}/bin/rsync -a --copy-links "${drv}/share/" "$stage/share/" || true

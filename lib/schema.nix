@@ -1324,11 +1324,13 @@ in
       type = types.bool;
       default = true;
       description = ''
-        When `true` (the default), Linux package formats copy every
-        non-glibc runtime library out of the derivation's Nix closure
+        When `true` (the default), Linux package formats copy the
+        non-glibc libraries the binaries load (their `NEEDED` entries,
+        resolved recursively through the Nix closure, plus `dlopenLibs`)
         into `/opt/<name>/lib/` and rewrite the binaries' `RPATH` to
-        `$ORIGIN/../lib` so the bundled copies resolve first. The
-        produced bundles are self-contained at the cost of being large.
+        `$ORIGIN/../lib` so the bundled copies resolve first. Libraries
+        that are in the closure but that nothing links against are left
+        out.
 
         Set to `false` to ship the binaries naked: no `lib/` dir gets
         copied, no `RPATH` rewrite happens, and the dynamic linker
@@ -1396,6 +1398,26 @@ in
         "libGL"
         "libEGL"
         "libvulkan"
+      ];
+    };
+
+    dlopenLibs = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = ''
+        Library name prefixes that Linux bundles copy out of the Nix
+        closure although no binary names them in a `NEEDED` entry:
+        libraries the program opens at run time with `dlopen` (plugins,
+        optional backends). Matching follows `hostLibs` (`<prefix>.so*`,
+        `<prefix>-*.so*`, `<prefix>_*.so*`); the libraries these load are
+        bundled too. A prefix also listed in `hostLibs` stays on the host.
+
+        Everything else is found from the staged binaries: only the
+        transitive `NEEDED` closure is bundled.
+      '';
+      example = [
+        "libpng16"
+        "libsqlite3"
       ];
     };
 

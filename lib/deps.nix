@@ -37,47 +37,150 @@ let
 
   closureOf = drv: closureInfo { rootPaths = if builtins.isList drv then drv else [ drv ]; };
 
-  # `hostLibs`: extra name prefixes left to the target system (`info.hostLibs`).
+  # Shell `case` patterns matching the files a library name prefix stands
+  # for: `<prefix>.so*`, `<prefix>-*.so*` and `<prefix>_*.so*`.
+  soPrefixPatterns =
+    prefixes:
+    lib.concatMapStringsSep "|" (
+      p:
+      let
+        q = lib.escapeShellArg p;
+      in
+      "${q}.so*|${q}-*.so*|${q}_*.so*"
+    ) prefixes;
+
+  # Copies what the ELF files in `binDir` load: their `NEEDED` entries,
+  # resolved recursively, so each SONAME resolves in `destLibDir`. A
+  # SONAME is looked up in the requiring object's RUNPATH first and in the
+  # closure's `lib/` dirs after; the libraries nothing links against
+  # (sanitizer runtimes, the rest of gcc's lib output, ...) stay out.
+  #
+  # `hostLibs`: name prefixes left to the target system (`info.hostLibs`);
+  # neither copied nor followed.
+  # `dlopenLibs`: name prefixes copied from the closure although no
+  # `NEEDED` entry names them (`info.dlopenLibs`), plus their own
+  # `NEEDED` closure. `hostLibs` wins over them.
   copyLinuxLibs =
     {
       drv,
+      binDir,
       destLibDir,
       hostLibs ? [ ],
+      dlopenLibs ? [ ],
     }:
     let
       closure = closureOf drv;
     in
     ''
       mkdir -p "${destLibDir}"
-      while IFS= read -r path; do
-        [ "$path" = "${drv}" ] && continue
-        [ -d "$path/lib" ] || continue
-        # Skip glibc itself — provides base libs we don't bundle. Use an
-        # array because stdenv enables `nullglob`: an unmatched glob in
-        # `set --` clears positional params and `$1` becomes unbound,
-        # which trips `set -u` in buildCommand. Arrays give a clean
-        # length check that works in both nullglob and default modes.
-        libc2_matches=( "$path"/lib/libc-2.*.so )
-        if [ -e "$path/lib/libc.so.6" ] || [ "''${#libc2_matches[@]}" -gt 0 ]; then
-          continue
-        fi
-        for so in "$path"/lib/*.so*; do
-          [ -e "$so" ] || continue
-          [ -d "$so" ] && continue
-          bn=$(basename "$so")
-          skip=0
-          ${lib.concatMapStrings (std: ''
-            case "$bn" in
-              ${std}.so*|${std}-*.so*|${std}_*.so*) skip=1 ;;
-            esac
-          '') (linuxBaseLibs ++ hostLibs)}
-          [ $skip -eq 1 ] && continue
-          if [ ! -e "${destLibDir}/$bn" ]; then
-            cp -P "$so" "${destLibDir}/$bn"
-            chmod u+w "${destLibDir}/$bn" 2>/dev/null || true
-          fi
+      __cl_index=$(mktemp)
+      __cl_seen=$(mktemp)
+      __cl_origin1='$ORIGIN'
+      __cl_origin2='$'"{ORIGIN}"
+
+      # Every shared object of the closure by file name; the first store
+      # path listing a name wins.
+      while IFS= read -r __cl_path; do
+        [ -d "$__cl_path/lib" ] || continue
+        for __cl_so in "$__cl_path"/lib/*.so*; do
+          [ -f "$__cl_so" ] || continue
+          printf '%s\t%s\n' "$(basename "$__cl_so")" "$__cl_so" >> "$__cl_index"
         done
       done < ${closure}/store-paths
+
+      __cl_skip() {
+        case "$1" in
+          ${soPrefixPatterns (linuxBaseLibs ++ hostLibs)}) return 0 ;;
+        esac
+        return 1
+      }
+
+      # glibc's own directory: its libraries come from the target system.
+      __cl_in_glibc() {
+        [ -e "$(dirname "$1")/libc.so.6" ]
+      }
+
+      __cl_is_elf() {
+        case "$(${file}/bin/file -b -L "$1")" in
+          *ELF*) return 0 ;;
+        esac
+        return 1
+      }
+
+      __cl_resolve() {
+        local soname=$1 obj=$2 origin rpath dir
+        origin=$(dirname "$(readlink -f "$obj")")
+        rpath=$(${patchelf}/bin/patchelf --print-rpath "$obj" 2>/dev/null || true)
+        local IFS=:
+        for dir in $rpath; do
+          dir=''${dir//"$__cl_origin2"/$origin}
+          dir=''${dir//"$__cl_origin1"/$origin}
+          if [ -n "$dir" ] && [ -f "$dir/$soname" ]; then
+            printf '%s\n' "$dir/$soname"
+            return 0
+          fi
+        done
+        ${gawk}/bin/awk -F'\t' -v n="$soname" '$1 == n { print $2; exit }' "$__cl_index"
+        return 0
+      }
+
+      # One copy per real file, under its own name; SONAMEs and other
+      # names pointing at it become relative links.
+      __cl_copy() {
+        local name=$1 real real_name
+        real=$(readlink -f "$2")
+        real_name=$(basename "$real")
+        if [ ! -e "${destLibDir}/$real_name" ]; then
+          cp "$real" "${destLibDir}/$real_name"
+          chmod u+w "${destLibDir}/$real_name"
+        fi
+        if [ "$name" != "$real_name" ] && [ ! -e "${destLibDir}/$name" ]; then
+          ln -s "$real_name" "${destLibDir}/$name"
+        fi
+        return 0
+      }
+
+      __cl_visit() {
+        local obj=$1 soname path
+        for soname in $(${patchelf}/bin/patchelf --print-needed "$obj" 2>/dev/null || true); do
+          __cl_skip "$soname" && continue
+          ${gnugrep}/bin/grep -qxF -- "$soname" "$__cl_seen" && continue
+          printf '%s\n' "$soname" >> "$__cl_seen"
+          path=$(__cl_resolve "$soname" "$obj")
+          if [ -z "$path" ]; then
+            echo "nix-bundle-app: $soname (needed by $(basename "$obj")) is not in the closure; left to the target system" >&2
+            continue
+          fi
+          __cl_in_glibc "$path" && continue
+          __cl_copy "$soname" "$path"
+          __cl_visit "$path"
+        done
+        return 0
+      }
+
+      ${lib.optionalString (dlopenLibs != [ ]) ''
+        while IFS=$'\t' read -r __cl_name __cl_path; do
+          case "$__cl_name" in
+            ${soPrefixPatterns dlopenLibs}) ;;
+            *) continue ;;
+          esac
+          __cl_skip "$__cl_name" && continue
+          __cl_in_glibc "$__cl_path" && continue
+          [ -e "${destLibDir}/$__cl_name" ] && continue
+          __cl_copy "$__cl_name" "$__cl_path"
+          printf '%s\n' "$__cl_name" >> "$__cl_seen"
+          if __cl_is_elf "$__cl_path"; then
+            __cl_visit "$__cl_path" </dev/null
+          fi
+        done < "$__cl_index"
+      ''}
+
+      for __cl_bin in "${binDir}"/*; do
+        [ -f "$__cl_bin" ] || continue
+        __cl_is_elf "$__cl_bin" || continue
+        __cl_visit "$__cl_bin"
+      done
+      rm -f "$__cl_index" "$__cl_seen"
     '';
 
   copyDarwinLibs =

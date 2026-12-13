@@ -1,7 +1,8 @@
-# `info.hostLibs`: GPU-stack / config-path libraries in the closure must
-# stay out of linux bundles by default, and come back when the list is
-# emptied. The fixture drags libGL + fontconfig into the closure through
-# a store reference next to the binary.
+# Linux bundles carry only what the binaries load. The fixture drags
+# libGL, fontconfig and libpng into the closure through a store reference
+# next to the binary, which links none of them: they are bundled only when
+# declared in `info.dlopenLibs`, and `info.hostLibs` (GPU stack,
+# config-path libraries by default) keeps its entries out even then.
 { helpers }:
 
 let
@@ -36,11 +37,33 @@ let
       };
       expect = "${rustName}-${rustVersion}-x86_64-linux.tar.gz";
     };
+  dlopenInfo = rustInfo // {
+    dlopenLibs = [
+      "libpng16"
+      "libGL"
+      "libfontconfig"
+    ];
+  };
 in
 {
+  needed-closure-only = tarball {
+    name = "needed-closure-only";
+    info = rustInfo;
+    assertScript = ''
+      tmp=$(mktemp -d)
+      tar -xzf "$artifact" -C "$tmp"
+      libs=$(find "$tmp" -path '*/lib/*' -name '*.so*' -printf '%f\n')
+      if [ -n "$libs" ]; then
+        echo "libraries no binary loads were bundled:" >&2
+        echo "$libs" >&2
+        exit 1
+      fi
+    '';
+  };
+
   host-libs-default = tarball {
     name = "host-libs-default";
-    info = rustInfo;
+    info = dlopenInfo;
     assertScript = ''
       tmp=$(mktemp -d)
       tar -xzf "$artifact" -C "$tmp"
@@ -55,7 +78,7 @@ in
 
   host-libs-empty = tarball {
     name = "host-libs-empty";
-    info = rustInfo // {
+    info = dlopenInfo // {
       hostLibs = [ ];
     };
     assertScript = ''

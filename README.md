@@ -246,7 +246,7 @@ Set `info.autoDepends = false` to fall back to literal user lists.
 ## What happens under the hood
 
 1. Walk the runtime closure of `drv` via `pkgs.closureInfo`.
-2. Copy every shared library into the bundle (`/opt/<name>/lib`, `Contents/Frameworks`, next-to-`.exe`), skipping the base libs each target ships (libc, libm, libpthread, libdl, ld-linux, libSystem, libobjc, …).
+2. Copy the shared libraries into the bundle (`/opt/<name>/lib`, `Contents/Frameworks`, next-to-`.exe`), skipping the base libs each target ships (libc, libm, libpthread, libdl, ld-linux, libSystem, libobjc, …). On linux only what the binaries load is copied: their `NEEDED` entries resolved recursively, plus the `dlopen`ed libraries declared in `info.dlopenLibs`; `info.hostLibs` stay on the host.
 3. Patch binaries: linux → `patchelf --set-interpreter` + `--set-rpath '$ORIGIN/../lib'`. darwin → `install_name_tool -change` rewrites `/nix/store/...` to `@executable_path/../Frameworks/<lib>`. windows → no patching, DLLs sit next to `.exe`.
 4. Generate manifest (control, spec, PKGINFO, Info.plist, Distribution xml, .nsi, .wxs, AppRun, …).
 5. Pack with the right tool (`dpkg-deb`, `rpmbuild`, `bsdtar+zstd`, `xorrisofs`, `makensis`, `wixl`, `xar+cpio+bomutils`, `mksquashfs`, `tar`, `zip`).

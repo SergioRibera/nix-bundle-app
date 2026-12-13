@@ -167,8 +167,9 @@ let
       ${lib.optionalString meta.bundleLibs (
         deps.copyLinuxLibs {
           inherit drv;
+          binDir = "$base/bin";
           destLibDir = "$base/lib";
-          inherit (meta) hostLibs;
+          inherit (meta) hostLibs dlopenLibs;
         }
       )}
       ${deps.copyResources drv "$base/share"}
