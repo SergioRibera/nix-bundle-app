@@ -116,7 +116,15 @@ stdenv.mkDerivation {
       echo "Name: ${meta.name}"
       echo "Version: ${meta.rpmVersion}"
       echo "Release: 1%{?dist}"
-      echo "Summary: ${meta.summary}"
+      # rpmbuild rejects an empty Summary; fall back like deb's Description.
+      echo "Summary: ${
+        if meta.summary != "" then
+          meta.summary
+        else if meta.description != "" then
+          meta.description
+        else
+          meta.name
+      }"
       echo "License: ${meta.license}"
       ${lib.optionalString (meta.homepage != "") ''echo "URL: ${meta.homepage}"''}
       echo "Group: ${group}"
