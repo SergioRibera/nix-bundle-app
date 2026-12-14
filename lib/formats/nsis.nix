@@ -61,6 +61,15 @@ let
   urlSchemes = import ../url-schemes.nix { inherit lib; };
   esc = utils.nsisEscape;
 
+  # Local groups and users through batch files in $INSTDIR, like the
+  # services; the installing user is passed as DOMAIN\name.
+  accounts = import ../accounts.nix { inherit lib; };
+  hasAccounts = accounts.hasAccounts meta;
+  accountsBats = {
+    install = accounts.windowsInstallBat meta { win64 = target.arch == "x86_64"; };
+    uninstall = accounts.windowsUninstallBat meta { win64 = target.arch == "x86_64"; };
+  };
+
   arpValues = lib.filterAttrs (_: v: v != null && v != "") {
     HelpLink = win.arp.helpUrl;
     URLUpdateInfo = win.arp.updateUrl;
@@ -146,6 +155,13 @@ let
       ${urlSchemes.nsisInstall meta}
       ${firewallAdd}
 
+      ${lib.optionalString hasAccounts ''
+        ; Local groups and users from info.groups / info.users, before services
+        ReadEnvStr $0 USERNAME
+        ReadEnvStr $1 USERDOMAIN
+        nsExec::ExecToLog '"$INSTDIR\install-accounts.bat" "$1\$0"'
+      ''}
+
       ${lib.optionalString hasServices ''
         ; Register Windows services declared in info.services
         nsExec::ExecToLog '"$INSTDIR\install-services.bat"'
@@ -156,6 +172,9 @@ let
       SetShellVarContext ${shellContext}
       ${lib.optionalString hasServices ''
         nsExec::ExecToLog '"$INSTDIR\uninstall-services.bat"'
+      ''}
+      ${lib.optionalString hasAccounts ''
+        nsExec::ExecToLog '"$INSTDIR\uninstall-accounts.bat"'
       ''}
       ${firewallRemove}
       Delete "$INSTDIR\${uninstallerName}"
@@ -199,6 +218,14 @@ stdenv.mkDerivation {
           ${uninstallBat}
           UNINSTALL_SERVICES_EOF
         ''}
+        ${lib.optionalString hasAccounts ''
+          cat > payload/install-accounts.bat <<'INSTALL_ACCOUNTS_EOF'
+          ${accountsBats.install}
+          INSTALL_ACCOUNTS_EOF
+          cat > payload/uninstall-accounts.bat <<'UNINSTALL_ACCOUNTS_EOF'
+          ${accountsBats.uninstall}
+          UNINSTALL_ACCOUNTS_EOF
+        ''}
 
         cat > installer.nsi <<'NSIEOF'
     ${nsi}
@@ -223,6 +250,7 @@ stdenv.mkDerivation {
       format
       outFile
       nsi
+      accountsBats
       ;
   };
 }

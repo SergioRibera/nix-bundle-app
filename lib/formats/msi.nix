@@ -87,7 +87,7 @@ let
     match = " protocol=${protocol} localport=${lib.concatMapStringsSep "," toString ports}";
   };
   ruleName = esc meta.displayName;
-  firewallXml = lib.optionalString (firewallRules != [ ]) ''
+  firewallActions = lib.optionalString (firewallRules != [ ]) ''
     <Property Id="NETSH" Value="netsh.exe"/>
     ${lib.concatMapStrings (r: ''
       <CustomAction Id="FirewallAdd${r.id}" Property="NETSH" Execute="deferred" Impersonate="no" Return="ignore"
@@ -95,11 +95,42 @@ let
     '') firewallRules}
     <CustomAction Id="FirewallRemove" Property="NETSH" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="advfirewall firewall delete rule name=&quot;${ruleName}&quot;"/>
+  '';
+  firewallSequence = lib.optionalString (firewallRules != [ ]) ''
+    ${lib.concatMapStrings (r: ''
+      <Custom Action="FirewallAdd${r.id}" After="InstallFiles">NOT Installed</Custom>
+    '') firewallRules}
+    <Custom Action="FirewallRemove" Before="RemoveFiles">REMOVE="ALL"</Custom>
+  '';
+
+  # Local groups and users: batch files shipped in the install folder, run
+  # by cmd.exe as LocalSystem once the files are in place (before services
+  # start) and before they go on removal. A major upgrade removes the old
+  # product with UPGRADINGPRODUCTCODE set, which keeps the accounts.
+  accounts = import ../accounts.nix { inherit lib; };
+  accountsBats = {
+    install = accounts.windowsInstallBat meta { win64 = target.arch == "x86_64"; };
+    uninstall = accounts.windowsUninstallBat meta { win64 = target.arch == "x86_64"; };
+  };
+  hasAccounts = accounts.hasAccounts meta;
+  accountsActions = lib.optionalString hasAccounts ''
+    <Property Id="NBACMD" Value="cmd.exe"/>
+    <CustomAction Id="AccountsCreate" Property="NBACMD" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="/c &quot;&quot;[INSTALLFOLDER]install-accounts.bat&quot; &quot;[LogonUser]&quot;&quot;"/>
+    <CustomAction Id="AccountsRemove" Property="NBACMD" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="/c &quot;&quot;[INSTALLFOLDER]uninstall-accounts.bat&quot;&quot;"/>
+  '';
+  accountsSequence = lib.optionalString hasAccounts ''
+    <Custom Action="AccountsCreate" After="InstallFiles">NOT REMOVE="ALL"</Custom>
+    <Custom Action="AccountsRemove" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+  '';
+
+  customActionsXml = lib.optionalString (firewallRules != [ ] || hasAccounts) ''
+    ${firewallActions}
+    ${accountsActions}
     <InstallExecuteSequence>
-      ${lib.concatMapStrings (r: ''
-        <Custom Action="FirewallAdd${r.id}" After="InstallFiles">NOT Installed</Custom>
-      '') firewallRules}
-      <Custom Action="FirewallRemove" Before="RemoveFiles">REMOVE="ALL"</Custom>
+      ${firewallSequence}
+      ${accountsSequence}
     </InstallExecuteSequence>
   '';
 
@@ -197,7 +228,7 @@ let
         ${lib.concatMapStrings (s: shortcutComponent s.id s.dir) shortcuts}
         ${assocComponent}
         ${schemeComponent}
-        ${firewallXml}
+        ${customActionsXml}
         <Feature Id="MainFeature" Title="${esc meta.displayName}" Level="1">
           <ComponentGroupRef Id="MainComponents"/>
           ${lib.concatMapStrings (s: ''<ComponentRef Id="${s.id}"/>'') shortcuts}
@@ -266,6 +297,14 @@ stdenv.mkDerivation {
     if [ -d "${drv}/share" ]; then
       ${rsync}/bin/rsync -a --copy-links "${drv}/share/" "payload/share/" || true
     fi
+    ${lib.optionalString hasAccounts ''
+      cat > payload/install-accounts.bat <<'INSTALL_ACCOUNTS_EOF'
+      ${accountsBats.install}
+      INSTALL_ACCOUNTS_EOF
+      cat > payload/uninstall-accounts.bat <<'UNINSTALL_ACCOUNTS_EOF'
+      ${accountsBats.uninstall}
+      UNINSTALL_ACCOUNTS_EOF
+    ''}
     chmod -R u+w payload
 
     ${lib.optionalString hasIcon ''cp "${meta.iconSet}/icon.ico" app-icon.ico''}
@@ -312,6 +351,7 @@ stdenv.mkDerivation {
       format
       outFile
       wxs
+      accountsBats
       ;
   };
 }
