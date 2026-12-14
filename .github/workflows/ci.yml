@@ -81,6 +81,10 @@ jobs:
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-msi }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-nsis }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-nsis-script }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: istmo-services-render }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: istmo-services-match-istmo }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: istmo-services-errors }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-istmo-services-msi }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-deb }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-rpm }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-archlinux }

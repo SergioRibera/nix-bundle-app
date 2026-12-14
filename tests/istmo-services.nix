@@ -54,37 +54,36 @@ let
   };
 
   rendered = pkgs.linkFarm "istmo-services-rendered" (
-    lib.mapAttrsToList (name: text: {
-      inherit name;
-      path = pkgs.writeText name text;
-    }) (
-      lib.listToAttrs (
-        map (u: lib.nameValuePair u.filename u.content) (services.renderAllSystemd linuxMeta.services)
-        ++ map (p: lib.nameValuePair p.filename p.content) (services.renderAllLaunchd darwinMeta.services)
+    lib.mapAttrsToList
+      (name: text: {
+        inherit name;
+        path = pkgs.writeText name text;
+      })
+      (
+        lib.listToAttrs (
+          map (u: lib.nameValuePair u.filename u.content) (services.renderAllSystemd linuxMeta.services)
+          ++ map (p: lib.nameValuePair p.filename p.content) (services.renderAllLaunchd darwinMeta.services)
+        )
+        // {
+          # NSIS: batch files next to the binaries in $INSTDIR.
+          "install-services.bat" = services.renderWindowsBundleBat windowsMeta.services {
+            binDir = "%~dp0";
+          };
+          "uninstall-services.bat" = services.renderWindowsUninstallBat windowsMeta.services;
+          # MSI: <ServiceInstall> rows and the batch file for what they cannot hold.
+          "msi-services.wxs" =
+            lib.concatMapStringsSep "\n" services.renderMsiServiceInstall windowsMeta.services + "\n";
+          "configure-services.bat" = services.renderMsiConfigureBat windowsMeta.services;
+        }
       )
-      // {
-        # NSIS: batch files next to the binaries in $INSTDIR.
-        "install-services.bat" = services.renderWindowsBundleBat windowsMeta.services {
-          binDir = "%~dp0";
-        };
-        "uninstall-services.bat" = services.renderWindowsUninstallBat windowsMeta.services;
-        # MSI: <ServiceInstall> rows and the batch file for what they cannot hold.
-        "msi-services.wxs" = lib.concatMapStringsSep "\n" services.renderMsiServiceInstall windowsMeta.services + "\n";
-        "configure-services.bat" = services.renderMsiConfigureBat windowsMeta.services;
-      }
-    )
   );
 
   # The coordinator again, with a binary the hello payload has, so the MSI
-  # attaches the service to it.
-  helloServices = pkgs.writeText "desktop-services.json" (
-    builtins.toJSON (
-      parsed
-      // {
-        services = [ ((builtins.head parsed.services) // { exec_path = "/usr/bin/hello"; }) ];
-      }
-    )
-  );
+  # attaches the service to it. Passed parsed: a generated file would be
+  # read during evaluation.
+  helloServices = parsed // {
+    services = [ ((builtins.head parsed.services) // { exec_path = "/usr/bin/hello"; }) ];
+  };
 
   coordinator = builtins.head parsed.services;
   withCoordinator = f: parsed // { services = [ (f coordinator) ] ++ builtins.tail parsed.services; };
@@ -120,7 +119,15 @@ let
     {
       name = "unknown-nested-key";
       json = withCoordinator (
-        s: s // { systemd = s.systemd // { hardening = s.systemd.hardening // { protect_proc = "invisible"; }; }; }
+        s:
+        s
+        // {
+          systemd = s.systemd // {
+            hardening = s.systemd.hardening // {
+              protect_proc = "invisible";
+            };
+          };
+        }
       );
       expect = ''service "dev.acequia.coordinator": systemd.hardening: unknown key(s) `protect_proc`'';
     }
@@ -131,7 +138,16 @@ let
     }
     {
       name = "arg-with-space";
-      json = withCoordinator (s: s // { args = [ "--config" "/etc/my app.toml" ]; });
+      json = withCoordinator (
+        s:
+        s
+        // {
+          args = [
+            "--config"
+            "/etc/my app.toml"
+          ];
+        }
+      );
       expect = ''service "dev.acequia.coordinator": args[1]: "/etc/my app.toml" cannot be written to an `exec` string'';
     }
     {
