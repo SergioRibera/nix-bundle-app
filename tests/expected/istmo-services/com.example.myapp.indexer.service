@@ -1,0 +1,15 @@
+[Unit]
+After=network-online.target
+Description=MyApp system-wide indexer
+
+[Service]
+ExecStart=/usr/bin/myapp-indexer
+Group=myapp
+Restart=always
+TimeoutStopSec=60
+Type=simple
+User=myapp
+WorkingDirectory=/var/lib/myapp
+
+[Install]
+WantedBy=multi-user.target

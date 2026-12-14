@@ -1,0 +1,32 @@
+[Unit]
+After=network-online.target
+Description=acequia coordinator
+Wants=network-online.target
+
+[Service]
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+ConfigurationDirectory=acequia-coordinator
+DynamicUser=yes
+ExecStart=/usr/bin/acequia-coordinator --config /etc/acequia-coordinator/coordinator.toml
+LogsDirectory=acequia-coordinator
+NoNewPrivileges=yes
+NotifyAccess=main
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=5s
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+StateDirectory=acequia-coordinator
+StateDirectoryMode=0700
+SystemCallFilter=@system-service
+TimeoutStopSec=30
+Type=notify
+WatchdogSec=30s
+Environment="XDG_CONFIG_HOME=/etc/acequia-coordinator"
+Environment="XDG_STATE_HOME=/var/lib/acequia-coordinator"
+DeviceAllow=/dev/net/tun rw
+
+[Install]
+WantedBy=multi-user.target

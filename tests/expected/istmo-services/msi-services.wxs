@@ -1,0 +1,11 @@
+<ServiceInstall Id="svc_hello-agent" Name="hello-agent" DisplayName="demo" Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes" Description="demo" Arguments="--daemon"/>
+<ServiceControl Id="svcctl_hello-agent" Name="hello-agent" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+<ServiceInstall Id="svc_dev.acequia.coordinator" Name="dev.acequia.coordinator" DisplayName="acequia coordinator" Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes" Description="acequia coordinator" Arguments="--config /etc/acequia-coordinator/coordinator.toml">
+  <ServiceDependency Id="Tcpip"/>
+</ServiceInstall>
+<ServiceControl Id="svcctl_dev.acequia.coordinator" Name="dev.acequia.coordinator" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+<ServiceInstall Id="svc_com.example.myapp.indexer" Name="com.example.myapp.indexer" DisplayName="MyApp Indexer" Type="ownProcess" Start="auto" ErrorControl="normal" Account="myapp" Vital="yes" Description="MyApp system-wide indexer">
+  <ServiceDependency Id="Tcpip"/>
+  <ServiceDependency Id="Dnscache"/>
+</ServiceInstall>
+<ServiceControl Id="svcctl_com.example.myapp.indexer" Name="com.example.myapp.indexer" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>

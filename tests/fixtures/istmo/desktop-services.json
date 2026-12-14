@@ -1,0 +1,225 @@
+{
+  "format": "istmo-desktop-services",
+  "version": 1,
+  "services": [
+    {
+      "name": "acequia-coordinator",
+      "label": "dev.acequia.coordinator",
+      "description": "acequia coordinator",
+      "exec_path": "/usr/bin/acequia-coordinator",
+      "args": [
+        "--config",
+        "/etc/acequia-coordinator/coordinator.toml"
+      ],
+      "working_directory": null,
+      "env": [
+        {
+          "name": "XDG_STATE_HOME",
+          "value": "/var/lib/acequia-coordinator"
+        },
+        {
+          "name": "XDG_CONFIG_HOME",
+          "value": "/etc/acequia-coordinator"
+        }
+      ],
+      "restart": "on-failure",
+      "restart_delay_ms": 5000,
+      "start_type": "auto",
+      "scope": "system",
+      "user": null,
+      "group": null,
+      "after": [
+        "network-online.target"
+      ],
+      "windows_display_name": null,
+      "windows_dependencies": [
+        "Tcpip"
+      ],
+      "launchd_keep_alive": null,
+      "stop_timeout_seconds": 30,
+      "systemd": {
+        "service_type": "notify",
+        "dynamic_user": true,
+        "watchdog_ms": 30000,
+        "wants": [
+          "network-online.target"
+        ],
+        "wanted_by": [],
+        "ambient_capabilities": [
+          "CAP_NET_ADMIN",
+          "CAP_NET_BIND_SERVICE"
+        ],
+        "capability_bounding_set": [
+          "CAP_NET_ADMIN",
+          "CAP_NET_BIND_SERVICE"
+        ],
+        "hardening": {
+          "no_new_privileges": true,
+          "protect_system": "strict",
+          "protect_home": "yes",
+          "private_tmp": true,
+          "private_devices": false,
+          "protect_kernel_tunables": false,
+          "protect_kernel_modules": false,
+          "protect_kernel_logs": false,
+          "protect_control_groups": false,
+          "protect_clock": false,
+          "protect_hostname": false,
+          "restrict_namespaces": false,
+          "restrict_realtime": false,
+          "restrict_suid_sgid": false,
+          "lock_personality": false,
+          "memory_deny_write_execute": false
+        },
+        "device_allow": [
+          {
+            "device": "/dev/net/tun",
+            "access": "rw"
+          }
+        ],
+        "restrict_address_families": [
+          "AF_INET",
+          "AF_INET6",
+          "AF_NETLINK",
+          "AF_UNIX"
+        ],
+        "system_call_filter": [
+          "@system-service"
+        ],
+        "directories": {
+          "state": {
+            "names": [
+              "acequia-coordinator"
+            ],
+            "mode": "0700"
+          },
+          "runtime": {
+            "names": [],
+            "mode": null
+          },
+          "configuration": {
+            "names": [
+              "acequia-coordinator"
+            ],
+            "mode": null
+          },
+          "logs": {
+            "names": [
+              "acequia-coordinator"
+            ],
+            "mode": null
+          },
+          "cache": {
+            "names": [],
+            "mode": null
+          }
+        },
+        "read_write_paths": [],
+        "extra": []
+      },
+      "launchd": {
+        "stdout_path": null,
+        "stderr_path": "/var/log/acequia-coordinator.log",
+        "process_type": "Interactive"
+      },
+      "windows": {
+        "account": "LocalSystem",
+        "delayed_auto_start": false,
+        "failure_actions": [],
+        "failure_reset_period_ms": null,
+        "failure_actions_on_non_crash": true
+      }
+    },
+    {
+      "name": "myapp-indexer",
+      "label": "com.example.myapp.indexer",
+      "description": "MyApp system-wide indexer",
+      "exec_path": "/usr/bin/myapp-indexer",
+      "args": [],
+      "working_directory": "/var/lib/myapp",
+      "env": [],
+      "restart": "always",
+      "restart_delay_ms": null,
+      "start_type": "auto",
+      "scope": "system",
+      "user": "myapp",
+      "group": "myapp",
+      "after": [
+        "network-online.target"
+      ],
+      "windows_display_name": "MyApp Indexer",
+      "windows_dependencies": [
+        "Tcpip",
+        "Dnscache"
+      ],
+      "launchd_keep_alive": null,
+      "stop_timeout_seconds": 60,
+      "systemd": {
+        "service_type": "simple",
+        "dynamic_user": false,
+        "watchdog_ms": null,
+        "wants": [],
+        "wanted_by": [],
+        "ambient_capabilities": [],
+        "capability_bounding_set": null,
+        "hardening": {
+          "no_new_privileges": false,
+          "protect_system": null,
+          "protect_home": null,
+          "private_tmp": false,
+          "private_devices": false,
+          "protect_kernel_tunables": false,
+          "protect_kernel_modules": false,
+          "protect_kernel_logs": false,
+          "protect_control_groups": false,
+          "protect_clock": false,
+          "protect_hostname": false,
+          "restrict_namespaces": false,
+          "restrict_realtime": false,
+          "restrict_suid_sgid": false,
+          "lock_personality": false,
+          "memory_deny_write_execute": false
+        },
+        "device_allow": [],
+        "restrict_address_families": [],
+        "system_call_filter": [],
+        "directories": {
+          "state": {
+            "names": [],
+            "mode": null
+          },
+          "runtime": {
+            "names": [],
+            "mode": null
+          },
+          "configuration": {
+            "names": [],
+            "mode": null
+          },
+          "logs": {
+            "names": [],
+            "mode": null
+          },
+          "cache": {
+            "names": [],
+            "mode": null
+          }
+        },
+        "read_write_paths": [],
+        "extra": []
+      },
+      "launchd": {
+        "stdout_path": null,
+        "stderr_path": null,
+        "process_type": null
+      },
+      "windows": {
+        "account": null,
+        "delayed_auto_start": false,
+        "failure_actions": [],
+        "failure_reset_period_ms": null,
+        "failure_actions_on_non_crash": false
+      }
+    }
+  ]
+}
