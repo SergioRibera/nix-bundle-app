@@ -35,6 +35,22 @@ let
     '';
   };
 
+  # The service above runs as `hello`; the installers create that account
+  # and a group whose members may talk to the daemon, which the person
+  # installing the package joins.
+  accountsInfo = serviceInfo // {
+    users.hello = {
+      description = "Hello greeter";
+      home = "/var/lib/hello";
+      createHome = true;
+      extraGroups = [ "hello-users" ];
+    };
+    groups.hello-users = {
+      description = "Hello clients";
+      addInstallingUser = true;
+    };
+  };
+
   serviceInfo = commonInfo // {
     desktopEntries = [
       {
@@ -266,6 +282,26 @@ in
     };
   };
 
+  hello-accounts-deb = bundler.bundle {
+    drv = helloLinux;
+    format = "deb";
+    info = accountsInfo;
+  };
+  hello-accounts-rpm = bundler.bundle {
+    drv = helloLinux;
+    format = "rpm";
+    info = accountsInfo;
+  };
+  hello-accounts-msi = bundler.bundle {
+    drv = helloWindows;
+    format = "msi";
+    info = accountsInfo;
+    target = {
+      arch = "x86_64";
+      os = "windows";
+    };
+  };
+
   hello-release = bundler.release {
     info = commonInfo;
     releaseUrl = "https://github.com/example/hello/releases/download/v\${VERSION}";
@@ -383,6 +419,13 @@ in
       drv = pkgs.hello;
       format = "pkg";
       info = serviceInfo;
+      target = darwinTarget;
+    };
+
+    hello-accounts-pkg = bundler.bundle {
+      drv = pkgs.hello;
+      format = "pkg";
+      info = accountsInfo;
       target = darwinTarget;
     };
   }
