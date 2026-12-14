@@ -122,7 +122,9 @@ stdenv.mkDerivation {
       cat > "$stage/DEBIAN/postinst" <<'DEB_POSTINST_EOF'
       #!/bin/sh
       set -e
-      ${common.postinstSnippet meta}
+      ${common.postinstSnippet meta {
+        freshInstall = ''[ "$1" = configure ] && [ -z "''${2:-}" ]'';
+      }}
       exit 0
       DEB_POSTINST_EOF
       cat > "$stage/DEBIAN/prerm" <<'DEB_PRERM_EOF'

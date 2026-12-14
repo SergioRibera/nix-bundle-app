@@ -144,11 +144,12 @@ stdenv.mkDerivation {
       ${lib.optionalString hasIcons ''echo "/usr/share/icons/hicolor/*/apps/*"''}
       ${lib.optionalString (common.hasMimePackage meta) ''echo "/usr/share/mime/packages/*"''}
       ${lib.optionalString (common.hasMetainfo meta) ''echo "/usr/share/metainfo/*"''}
+      ${lib.optionalString (common.hasSysusers meta) ''echo "/usr/lib/sysusers.d/*"''}
       ${lib.concatMapStringsSep "\n      " (p: ''echo "${p}"'') (common.extraFilesPaths meta)}
       echo
       echo "%post"
       cat <<'POST_EOF'
-    ${common.postinstSnippet meta}
+    ${common.postinstSnippet meta { freshInstall = ''[ "$1" = 1 ]''; }}
     POST_EOF
       echo
       echo "%preun"

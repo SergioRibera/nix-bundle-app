@@ -72,17 +72,22 @@ let
   # - mode = "both" → in $out/aur (alongside the .pkg.tar.zst)
   aurDirVar = if mode == "aur" then "$out" else "$out/aur";
 
+  # `:` keeps a function whose snippet is empty valid shell.
   installScript = lib.optionalString (common.needsPostScripts meta) ''
     post_install() {
-      ${common.postinstSnippet meta}
+      :
+      ${common.postinstSnippet meta { freshInstall = "true"; }}
     }
     post_upgrade() {
-      ${common.postinstSnippet meta}
+      :
+      ${common.postinstSnippet meta { }}
     }
     pre_remove() {
+      :
       ${common.prermSnippet meta}
     }
     post_remove() {
+      :
       ${common.postrmSnippet meta}
     }
   '';

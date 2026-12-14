@@ -9,6 +9,37 @@
 let
   fileAssociations = import ../file-associations.nix { inherit lib; };
   appstream = import ../appstream.nix { inherit lib; };
+  accounts = import ../accounts.nix { inherit lib; };
+
+  # Formats that install into the system (archives carry the file for
+  # whoever unpacks them into /); flatpak and snap reuse the staged tree
+  # but cannot create accounts.
+  shipsSysusers =
+    meta:
+    builtins.elem meta.format [
+      "deb"
+      "rpm"
+      "archlinux"
+      "tar.gz"
+      "tar.xz"
+      "tar.zst"
+    ];
+
+  writeSysusers =
+    meta: stage:
+    let
+      conf = accounts.sysusersConf meta;
+      dest = "${stage}${accounts.sysusersPath meta}";
+    in
+    lib.optionalString (shipsSysusers meta && conf != null) ''
+      mkdir -p "$(dirname "${dest}")"
+      cat > "${dest}" <<'SYSUSERS_EOF'
+      ${conf}
+      SYSUSERS_EOF
+      chmod 644 "${dest}"
+    '';
+
+  hasSysusers = meta: shipsSysusers meta && accounts.sysusersConf meta != null;
 
   systemdRenderedUnits = meta: map services.renderSystemd meta.services;
 
@@ -208,6 +239,7 @@ let
       ${writeMimePackage meta stage}
       ${appstream.write meta stage}
       ${writeExtraFiles meta stage}
+      ${writeSysusers meta stage}
     '';
 
   enabledServiceNames =
@@ -220,9 +252,17 @@ let
   # syntax error under dash (Debian's /bin/sh).
   hasEnabledServices = meta: enabledServiceNames meta != [ ];
 
+  # Accounts come first so services that run as them start cleanly; the
+  # installing user joins its groups only when `freshInstall` (a shell
+  # condition) holds.
   postinstSnippet =
     meta:
+    {
+      freshInstall ? null,
+    }:
     lib.concatStrings [
+      (accounts.linuxEnsure meta)
+      (lib.optionalString (freshInstall != null) (accounts.linuxInstallingUser meta freshInstall))
       (lib.optionalString (hasEnabledServices meta) ''
         if command -v systemctl >/dev/null 2>&1; then
           systemctl daemon-reload || true
@@ -257,9 +297,9 @@ let
     ];
 
   # True iff the bundle has any reason to emit maintainer scripts —
-  # services (systemctl daemon-reload + enable) and/or udev rules
-  # (`udevadm control --reload-rules`) both need post-install hooks.
-  needsPostScripts = meta: hasServices meta || hasUdevRules meta;
+  # services (systemctl daemon-reload + enable), udev rules
+  # (`udevadm control --reload-rules`) and accounts need post-install hooks.
+  needsPostScripts = meta: hasServices meta || hasUdevRules meta || accounts.hasAccounts meta;
 
   # Destination paths from meta.extraFiles, used by rpm/archlinux to
   # enumerate files in the package manifest.
@@ -291,6 +331,7 @@ in
     writeMimePackage
     hasMimePackage
     hasMetainfo
+    hasSysusers
     systemdRenderedUnits
     enabledServiceNames
     hasServices
