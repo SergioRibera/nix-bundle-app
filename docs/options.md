@@ -1773,6 +1773,164 @@ string
 
 
 
+## groups
+
+
+
+Groups the installer creates when they do not exist yet\.
+
+ - deb, rpm, archlinux: ` /usr/lib/sysusers.d/<name>.conf `, applied by
+   ` systemd-sysusers ` in the post-install script, with a
+   ` groupadd `/` useradd ` fallback where ` systemd-sysusers ` is missing\.
+   tar archives ship the same file\.
+ - pkg, productbuild: ` dseditgroup ` / ` dscl ` in ` postinstall `, picking
+   a free id in the system range (400–499, from the top)\.
+ - msi, nsis (per machine): local groups through ` net localgroup `\.
+
+Accounts are created before services are enabled\. Linux and macOS
+never delete them on uninstall or purge: numeric ids are reused and
+files left behind would change owner\. Windows deletes the groups and
+users the installer itself created (SIDs are never reused), and
+keeps them across upgrades\. Other formats install nothing
+system-wide and ignore the option with a warning\.
+
+
+
+*Type:*
+attribute set of (submodule)
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  my-app = { addInstallingUser = true; description = "My App clients"; };
+}
+
+```
+
+
+
+## groups\.\<name>\.addInstallingUser
+
+
+
+On a fresh install, also add the person installing the package to
+this group (best effort): ` SUDO_USER ` or ` PKEXEC_UID ` on linux, the
+console user on macOS, the user who launched the installer on
+Windows\. Upgrades leave membership alone, and a package manager
+front end that sets neither variable adds nobody\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+## groups\.\<name>\.description
+
+
+
+Comment shown by the OS (macOS ` RealName `, Windows group comment)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+""
+```
+
+
+
+## groups\.\<name>\.gid
+
+
+
+Fixed numeric group id (linux, macOS)\. ` null ` picks a free id: the
+system range for a system group, the regular range otherwise\.
+
+
+
+*Type:*
+null or integer between 1 and 65533 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## groups\.\<name>\.name
+
+
+
+Group name\. Defaults to the attribute name\.
+
+
+
+*Type:*
+string matching the pattern \[a-z_]\[a-z0-9_-]{0,30}
+
+
+
+*Default:*
+
+```nix
+<name>
+```
+
+
+
+## groups\.\<name>\.system
+
+
+
+A system group (id below the regular range)\. Linux creates system
+groups through ` systemd-sysusers ` and regular ones with ` groupadd `\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
 ## homepage
 
 
@@ -2373,8 +2531,6 @@ false
 
 ## permissions\.network\.local\.reason
 
-
-
 Why the app talks to devices on the local network, shown in the
 permission prompt\. macOS (` NSLocalNetworkUsageDescription `): without
 it the system refuses LAN traffic without asking, and sockets fail
@@ -2525,6 +2681,8 @@ false
 
 
 ## productbuild\.background
+
+
 
 Optional installer background image (png/tiff/jpg)\.
 
@@ -4065,6 +4223,251 @@ string matching the pattern \[a-z]\[a-z0-9+\.-]\*
 
 
 
+## users
+
+
+
+Users the installer creates when they do not exist yet, typically the
+account a service runs as (` services.*.user `)\. Same formats and
+removal rules as ` groups `\. Windows creates them disabled, with no
+password: they own files and join groups, and an administrator who
+needs a log-on account enables it and sets a password\.
+
+
+
+*Type:*
+attribute set of (submodule)
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  my-app = {
+    description = "My App daemon";
+    home = "/var/lib/my-app";
+    createHome = true;
+    extraGroups = [ "dialout" ];
+  };
+}
+
+```
+
+
+
+## users\.\<name>\.createHome
+
+
+
+Create ` home ` (mode 0750, owned by the user) when it does not exist\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+## users\.\<name>\.description
+
+
+
+Full name / GECOS field (Windows comment, at most 48 characters there)\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+""
+```
+
+
+
+## users\.\<name>\.extraGroups
+
+
+
+Supplementary groups the user joins\.
+
+
+
+*Type:*
+list of string matching the pattern \[a-z_]\[a-z0-9_-]{0,30}
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "dialout"
+]
+```
+
+
+
+## users\.\<name>\.group
+
+
+
+Primary group\. ` null ` creates a group named after the user\. Any
+other group must be declared in ` groups ` or already exist\.
+
+
+
+*Type:*
+null or string matching the pattern \[a-z_]\[a-z0-9_-]{0,30}
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## users\.\<name>\.home
+
+
+
+Home directory (linux, macOS)\. ` null ` means ` / ` on linux and
+` /var/empty ` on macOS for system users, ` /home/<name> ` and
+` /Users/<name> ` for regular ones\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## users\.\<name>\.name
+
+
+
+User name\. Defaults to the attribute name\.
+
+
+
+*Type:*
+string matching the pattern \[a-z_]\[a-z0-9_-]{0,30}
+
+
+
+*Default:*
+
+```nix
+<name>
+```
+
+
+
+## users\.\<name>\.shell
+
+
+
+Login shell (linux, macOS)\. ` null ` means no login: ` nologin ` on linux, ` /usr/bin/false ` on macOS\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## users\.\<name>\.system
+
+
+
+A system account: id below the regular range, no login, hidden
+from login screens\. Linux creates system users through
+` systemd-sysusers ` and regular ones with ` useradd `\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+true
+```
+
+
+
+## users\.\<name>\.uid
+
+
+
+Fixed numeric user id (linux, macOS)\. ` null ` picks a free one\.
+
+
+
+*Type:*
+null or integer between 1 and 65533 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
 ## version
 
 
@@ -4360,8 +4763,6 @@ true
 
 
 ## windows\.upgradeCode
-
-
 
 Pinned ` UpgradeCode ` GUID for the MSI\. Derived deterministically from
 ` bundleId ` if null — **pin this once you cut a release**, otherwise
