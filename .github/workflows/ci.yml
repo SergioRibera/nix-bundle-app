@@ -72,6 +72,15 @@ jobs:
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: bundle-extra-files-deb }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: bundle-extra-files-rpm }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: bundle-extra-files-archlinux }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: accounts-schema }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: linux-accounts-deb }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: linux-accounts-rpm }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: linux-accounts-archlinux }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: linux-accounts-tar }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: darwin-accounts-pkg-scripts }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-msi }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-nsis }
+          - { runs-on: ubuntu-latest, system: x86_64-linux, check: windows-accounts-nsis-script }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-deb }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-rpm }
           - { runs-on: ubuntu-latest, system: x86_64-linux, check: rust-archlinux }

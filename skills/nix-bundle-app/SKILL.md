@@ -110,6 +110,8 @@ Wildcards (`tar.gz`, `tar.xz`, `tar.zst`, `zip`) are host-agnostic. `brew` works
 
 **Services** (cross-OS) — `services = [ { name; exec; description; ... } ]`. One struct → systemd unit (linux), launchd plist (`pkg`), NSIS `.bat`s or native MSI `<ServiceInstall>` (windows). See `references/services-desktop.md`.
 
+**System groups and users** — `groups.<name> = { gid; system; description; addInstallingUser; }` and `users.<name> = { uid; group; extraGroups; description; home; createHome; shell; system; }`. Created when missing, before services start: sysusers.d + `systemd-sysusers` (with a `useradd`/`groupadd` fallback) on deb/rpm/archlinux, `dscl`/`dseditgroup` in the `pkg`/`productbuild` postinstall, `net localgroup`/`net user` batch files on MSI/NSIS (per machine only). Linux and macOS keep accounts on uninstall (id reuse); Windows removes only those it created. Ignored with a warning by appimage/flatpak/snap/app/dmg/brew. See `references/services-desktop.md`.
+
 **Extra system files** (linux installer formats only) — `extraFiles = { "/lib/udev/rules.d/61-foo.rules" = ./foo.rules; "/etc/modprobe.d/foo.conf" = "options foo bar=1\n"; }`. Keys are absolute install paths, values are Nix paths/store paths or inline strings. Honoured by `deb`, `rpm`, `archlinux`; ignored by `appimage`, `flatpak`, `snap` (no system install location). When any key lands under a known udev rules dir, the post-install hook also runs `udevadm control --reload-rules && udevadm trigger`.
 
 **Format-specific**:
@@ -228,6 +230,14 @@ info.services = [{
 ```
 
 One struct produces: systemd unit on linux (enabled in `postinst`), launchd plist on darwin `pkg` (loaded by `postinstall`), `install-services.bat`/`uninstall-services.bat` on NSIS, native `<ServiceInstall>`/`<ServiceControl>` on MSI. Per-OS overrides via `services.*.systemd.{unitOverrides,serviceOverrides}`, `services.*.launchd.{processType,keepAlive,...}`, `services.*.windows.{account,start,errorControl}`.
+
+A daemon that runs as its own account declares it too; the installers create it before enabling the service:
+
+```nix
+info.services = [{ name = "my-agent"; exec = "/opt/my-app/bin/my-app --daemon"; user = "my-app"; }];
+info.users.my-app = { description = "My App daemon"; home = "/var/lib/my-app"; createHome = true; extraGroups = [ "my-app-clients" ]; };
+info.groups.my-app-clients = { description = "My App clients"; addInstallingUser = true; };
+```
 
 ### Sign-then-build-in-one-shot
 

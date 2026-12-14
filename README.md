@@ -91,6 +91,8 @@ A single service struct materialises as:
 | windows (NSIS)  | `install-services.bat` / `uninstall-services.bat`, run from installer sections  |
 | windows (MSI)   | Native `<ServiceInstall>` + `<ServiceControl>` rows                             |
 
+A service's `user` / `group` (linux, macOS) names an existing account or one declared in [`info.users` / `info.groups`](#system-groups-and-users), which the installers create first.
+
 Full per-OS overrides (systemd unit/service kvs, launchd processType, sc.exe account/start/errorControl, …) are in [docs/options.md](docs/options.md).
 
 ### File associations
@@ -236,6 +238,38 @@ info.extraFiles = {
 Values can be a Nix path / store path (copied verbatim) or an inline string (materialised via `pkgs.writeText`). When any destination lands under a known udev rules directory the post-install hook also runs `udevadm control --reload-rules && udevadm trigger` so freshly-installed rules take effect without a manual reload.
 
 Ignored by `appimage`, `flatpak`, `snap` (no system install location) and by darwin/windows formats.
+
+### System groups and users
+
+`info.groups` and `info.users` declare the accounts the installer creates when they are missing, such as the user a service runs as and a group whose members may talk to it:
+
+```nix
+info.services = [ { name = "hello-agent"; exec = "/opt/hello/bin/hello --daemon"; user = "hello"; } ];
+info.users.hello = {
+  description = "Hello greeter";   # GECOS / RealName / Windows comment
+  home = "/var/lib/hello";         # default: / (linux), /var/empty (macOS)
+  createHome = true;
+  extraGroups = [ "hello-users" ];
+  # uid = 950; group = "…"; shell = "/bin/sh"; system = false;
+};
+info.groups.hello-users = {
+  description = "Hello clients";
+  addInstallingUser = true;        # the person installing joins it (fresh installs only)
+  # gid = 951; system = false;
+};
+```
+
+Names follow the portable `[a-z_][a-z0-9_-]*` form (at most 31 characters, 20 for Windows users); descriptions and paths are checked at evaluation time. Accounts are system accounts unless `system = false`; shells default to no login.
+
+| Format | Creation | Uninstall / purge |
+|---|---|---|
+| deb / rpm / archlinux | `/usr/lib/sysusers.d/<name>.conf` applied with `systemd-sysusers` in `postinst` / `%post` / `.install`, then `groupadd` / `useradd` / `usermod` for whatever is still missing (regular accounts, hosts without `systemd-sysusers`) | kept |
+| tar.gz / tar.xz / tar.zst (linux) | the same `sysusers.d` file; whoever unpacks it into `/` runs `systemd-sysusers`. The release `install.sh` copies only the binary into `~/.local/bin` and creates nothing | — |
+| pkg / productbuild | `postinstall` with `dseditgroup` / `dscl`, ids picked from 499 down to 400 (system) or from 501 up (regular), system users hidden | kept |
+| msi / nsis (per machine) | `install-accounts.bat` in the install folder, run as LocalSystem: `net localgroup` / `net user` (users disabled, no password, system ones hidden from sign-in) | only what the installer created, recorded under `HKLM\Software\<name>\Accounts`; upgrades keep them |
+| appimage / flatpak / snap / app / dmg / brew | ignored, with a warning: nothing is installed system-wide (snapd only offers its own `snap_daemon` user) | — |
+
+Accounts are created before services are enabled or loaded. At boot, systemd orders units after `systemd-sysusers.service` through `sysinit.target`, so a unit with `User=` needs no extra ordering. Linux and macOS never delete accounts: numeric ids get reused, and files left behind by the old account would belong to whoever gets its id next; remove them with `userdel` / `groupdel` (or `dscl . -delete`) when you know nothing references them. Windows SIDs are never reused, so its installers remove the accounts they created. `addInstallingUser` reads `SUDO_USER` or `PKEXEC_UID` on linux, the console user on macOS and the user who started the installer on Windows; a graphical package manager that sets none of them adds nobody. Windows services keep running as `services.*.windows.account`, not as declared users. A per-user (`windows.scope = "perUser"`) MSI or NSIS cannot create accounts and is rejected.
 
 ### Auto-discovered distro deps
 

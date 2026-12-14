@@ -120,6 +120,31 @@ Materialises into:
 - `errorControl` — `ignore` / `normal` / `severe` / `critical`.
 - `depends` — list of windows service names this depends on.
 
+## System groups and users
+
+```nix
+info.users.my-app = {
+  description = "My App daemon";
+  home = "/var/lib/my-app";
+  createHome = true;
+  extraGroups = [ "my-app-clients" ];
+};
+info.groups.my-app-clients = {
+  description = "My App clients";
+  addInstallingUser = true;
+};
+```
+
+| Format | Creation | On uninstall |
+|----|----|----|
+| deb / rpm / archlinux | `/usr/lib/sysusers.d/<name>.conf` + `systemd-sysusers` in `postinst` / `%post` / `.install`, then `groupadd`/`useradd`/`usermod` for what is missing | kept (id reuse) |
+| tar.* (linux) | ships the sysusers.d file only | — |
+| pkg / productbuild | `dseditgroup` / `dscl` in `postinstall`; free ids 499→400 (system) or 501+ (regular) | kept (id reuse) |
+| msi / nsis (per machine) | `install-accounts.bat` (`net localgroup` / `net user`, users disabled without password) | only accounts the installer created; upgrades keep them |
+| appimage / flatpak / snap / app / dmg / brew | ignored, eval warning | — |
+
+Accounts are created before services are enabled/loaded; at boot systemd already orders units after `systemd-sysusers.service`. `addInstallingUser` only acts on a fresh install (deb `configure` without a previous version, rpm `$1 = 1`, arch `post_install`, macOS without a receipt, Windows without the installer's registry marker). Windows services still run as `windows.account`, not as declared users.
+
 ## Common patterns
 
 ### GUI app + tray daemon

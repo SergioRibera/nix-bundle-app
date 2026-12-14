@@ -12,6 +12,7 @@ Read the entry for whichever format you're producing. Each section lists: requir
 - Maintainer scripts: `postinst` enables systemd services; `prerm`/`postrm` clean up. Also runs `udevadm control --reload-rules && udevadm trigger` when `info.extraFiles` writes under `/lib/udev/rules.d/`.
 - `info.depends.deb` merged with auto-detected SONAME deps.
 - `info.extraFiles` materialises raw system files (udev rules, modprobe.d snippets, modules-load.d, …) at the destination paths inside the package.
+- `info.groups` / `info.users`: `/usr/lib/sysusers.d/<name>.conf`, applied by `systemd-sysusers` in `postinst` before services are enabled (shadow-utils fallback). Same in rpm `%post` and archlinux `.INSTALL`. Accounts survive removal and purge.
 - Sign: `dpkg-sig` (embedded) or `gpg --detach-sign` (detached `.sig`).
 
 ### `rpm`
@@ -64,6 +65,7 @@ Read the entry for whichever format you're producing. Each section lists: requir
 - Flat `.pkg` (xar). Linux host: `xar+cpio+bomutils`. Darwin host: `pkgbuild`.
 - Without services: `.app` lands at `/Applications/<name>.app`.
 - With services: `install-location="/"`, `postinstall` `launchctl load -w`s each plist.
+- `info.groups` / `info.users`: `postinstall` creates them with `dseditgroup` / `dscl` first; a `preinstall` records upgrades so `addInstallingUser` only acts on fresh installs.
 - **`mkbom`** in nixpkgs (bomutils 0.2) crashes under modern glibc FORTIFY → linux-built `.pkg` falls back to an empty Bom. Most installers tolerate it; for compliance, build on darwin.
 
 ### `productbuild`
@@ -87,6 +89,7 @@ Read the entry for whichever format you're producing. Each section lists: requir
 - Output: `<Name>-<version>-<arch>.msi`.
 - `UpgradeCode` derived from `bundleId` — **pin `info.windows.upgradeCode` for released artifacts** or upgrades break across releases.
 - Services materialise as native `<ServiceInstall>` + `<ServiceControl>` (no `.bat`).
+- `info.groups` / `info.users`: deferred custom actions run `install-accounts.bat` / `uninstall-accounts.bat` (shipped in the install folder, also used by NSIS) as LocalSystem; removal skips major upgrades (`UPGRADINGPRODUCTCODE`).
 
 ## host-agnostic wildcards
 

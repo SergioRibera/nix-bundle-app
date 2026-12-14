@@ -123,9 +123,27 @@ Per-OS overrides only fill gaps the generic struct can't express:
 | `keepInterpreter` | bool | `false` | If `true`, skip `patchelf --set-interpreter` on linux. Use when the binary expects a host glibc. |
 | `signing.{darwin,windows,linux}` | submodule | disabled | See `signing.md`. |
 
+## System groups and users
+
+`groups.<name>` and `users.<name>` (attribute name = account name, `[a-z_][a-z0-9_-]*`, ≤ 31 chars, ≤ 20 for Windows users). Created by deb/rpm/archlinux, pkg/productbuild, msi/nsis (per machine); see `services-desktop.md` for per-format behavior.
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `groups.<n>.gid` / `users.<n>.uid` | int/null | `null` | Fixed id (linux, macOS); `null` picks a free one. |
+| `groups.<n>.system` / `users.<n>.system` | bool | `true` | System range, no login, hidden. `false`: regular account (`groupadd`/`useradd` without `-r` on linux). |
+| `groups.<n>.description` / `users.<n>.description` | str | `""` | Comment / GECOS. Letters, digits, spaces and `. _ , ( ) / + @ -` only. |
+| `groups.<n>.addInstallingUser` | bool | `false` | Fresh installs add the installing person (`SUDO_USER` / `PKEXEC_UID`, macOS console user, Windows launching user). |
+| `users.<n>.group` | str/null | `null` | Primary group; `null` creates one named after the user. |
+| `users.<n>.extraGroups` | [str] | `[]` | Supplementary groups. |
+| `users.<n>.home` | str/null | `null` | `/` (linux) or `/var/empty` (macOS) for system users. |
+| `users.<n>.createHome` | bool | `false` | Create `home` (0750). A system user needs an explicit `home`. |
+| `users.<n>.shell` | str/null | `null` | `nologin` (linux) / `/usr/bin/false` (macOS). |
+
 ## Common gotchas
 
 - Don't set `name` or `version` manually unless they differ from the drv — easy to drift.
 - `desktopEntries.*.icon` (string) without `iconPath` (file) means you rely on the system having the icon already.
 - `services.*.type = "notify"` on systemd needs the binary to call `sd_notify`.
+- `services.*.user` is not created by itself: declare it in `users` (and `groups`) so the installer creates it before the service starts.
+- Windows shares one namespace for users and groups: a `users.foo` and a `groups.foo` cannot both exist there (eval error on msi/nsis).
 - `windows.upgradeCode` must be a UUID — schema enforces format.
