@@ -11,6 +11,7 @@ let
   desktop = import ./lib/desktop.nix { inherit lib; };
   services = import ./lib/services.nix { inherit lib utils; };
   accounts = import ./lib/accounts.nix { inherit lib; };
+  istmo = import ./lib/istmo-services.nix { inherit lib; };
   infoLib = import ./lib/info.nix { inherit lib utils; };
   # None of these return a derivation — they're pure string/attrset-rendering
   # libraries — so they're `import`ed, not `callPackage`d. `deps.nix` needs
@@ -250,6 +251,7 @@ in
         accounts
         ;
       inherit (infoLib) normalize;
+      importIstmoServices = istmo.importServices;
     };
   };
 }

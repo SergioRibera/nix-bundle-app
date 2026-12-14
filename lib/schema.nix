@@ -10,6 +10,8 @@
 let
   inherit (lib) mkOption types literalExpression;
 
+  istmo = import ./istmo-services.nix { inherit lib; };
+
   desktopActionModule = {
     options = {
       name = mkOption {
@@ -1487,6 +1489,19 @@ in
       '';
     };
 
+    istmoServices = mkOption {
+      type = types.nullOr (types.either types.path types.attrs);
+      default = null;
+      description = ''
+        The `desktop-services.json` an istmo app commits (or its contents,
+        parsed): each service it declares is appended to `services`, mapped
+        field for field onto what istmo renders. Unknown keys, unknown format
+        versions, per-user services and values the installers cannot write
+        faithfully fail evaluation, naming the service and the field.
+      '';
+      example = literalExpression "./desktop-services.json";
+    };
+
     groups = mkOption {
       type = types.attrsOf (types.submodule groupModule);
       default = { };
@@ -1817,6 +1832,8 @@ in
   };
 
   config = {
+    services = lib.mkIf (config.istmoServices != null) (istmo.importServices config.istmoServices);
+
     warnings =
       let
         local = config.permissions.network.local;

@@ -40,7 +40,11 @@
       overlays.default = overlay;
       overlays.nixBundleApp = overlay;
 
-      lib = { inherit mkLib; };
+      lib = {
+        inherit mkLib;
+        # Pure: `desktop-services.json` (or its parsed contents) -> `info.services` entries.
+        importIstmoServices = (import ./lib/istmo-services.nix { inherit lib; }).importServices;
+      };
 
       templates.default = {
         path = ./examples/hello;
