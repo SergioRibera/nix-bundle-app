@@ -529,6 +529,119 @@ let
     };
   };
 
+  # Portable account name: what useradd, sysusers.d, dscl and `net` all accept.
+  accountName = types.strMatching "[a-z_][a-z0-9_-]{0,30}";
+
+  groupModule =
+    { name, ... }:
+    {
+      options = {
+        name = mkOption {
+          type = accountName;
+          default = name;
+          defaultText = literalExpression "<name>";
+          description = "Group name. Defaults to the attribute name.";
+        };
+        gid = mkOption {
+          type = types.nullOr (types.ints.between 1 65533);
+          default = null;
+          description = ''
+            Fixed numeric group id (linux, macOS). `null` picks a free id: the
+            system range for a system group, the regular range otherwise.
+          '';
+        };
+        system = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            A system group (id below the regular range). Linux creates system
+            groups through `systemd-sysusers` and regular ones with `groupadd`.
+          '';
+        };
+        description = mkOption {
+          type = types.str;
+          default = "";
+          description = "Comment shown by the OS (macOS `RealName`, Windows group comment).";
+        };
+        addInstallingUser = mkOption {
+          type = types.bool;
+          default = false;
+          description = ''
+            On a fresh install, also add the person installing the package to
+            this group (best effort): `SUDO_USER` or `PKEXEC_UID` on linux, the
+            console user on macOS, the user who launched the installer on
+            Windows. Upgrades leave membership alone, and a package manager
+            front end that sets neither variable adds nobody.
+          '';
+        };
+      };
+    };
+
+  userModule =
+    { name, ... }:
+    {
+      options = {
+        name = mkOption {
+          type = accountName;
+          default = name;
+          defaultText = literalExpression "<name>";
+          description = "User name. Defaults to the attribute name.";
+        };
+        uid = mkOption {
+          type = types.nullOr (types.ints.between 1 65533);
+          default = null;
+          description = "Fixed numeric user id (linux, macOS). `null` picks a free one.";
+        };
+        group = mkOption {
+          type = types.nullOr accountName;
+          default = null;
+          description = ''
+            Primary group. `null` creates a group named after the user. Any
+            other group must be declared in `groups` or already exist.
+          '';
+        };
+        extraGroups = mkOption {
+          type = types.listOf accountName;
+          default = [ ];
+          description = "Supplementary groups the user joins.";
+          example = [ "dialout" ];
+        };
+        description = mkOption {
+          type = types.str;
+          default = "";
+          description = "Full name / GECOS field (Windows comment, at most 48 characters there).";
+        };
+        home = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = ''
+            Home directory (linux, macOS). `null` means `/` on linux and
+            `/var/empty` on macOS for system users, `/home/<name>` and
+            `/Users/<name>` for regular ones.
+          '';
+        };
+        createHome = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Create `home` (mode 0750, owned by the user) when it does not exist.";
+        };
+        shell = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Login shell (linux, macOS). `null` means no login: `nologin` on linux, `/usr/bin/false` on macOS.";
+        };
+        system = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            A system account: id below the regular range, no login, hidden
+            from login screens. Linux creates system users through
+            `systemd-sysusers` and regular ones with `useradd`.
+          '';
+        };
+      };
+    };
+
   signingDarwinModule = {
     options = {
       enable = mkOption {
@@ -1280,6 +1393,56 @@ in
       '';
     };
 
+    groups = mkOption {
+      type = types.attrsOf (types.submodule groupModule);
+      default = { };
+      description = ''
+        Groups the installer creates when they do not exist yet.
+
+        - deb, rpm, archlinux: `/usr/lib/sysusers.d/<name>.conf`, applied by
+          `systemd-sysusers` in the post-install script, with a
+          `groupadd`/`useradd` fallback where `systemd-sysusers` is missing.
+          tar archives ship the same file.
+        - pkg, productbuild: `dseditgroup` / `dscl` in `postinstall`, picking
+          a free id in the system range (400–499, from the top).
+        - msi, nsis (per machine): local groups through `net localgroup`.
+
+        Accounts are created before services are enabled. Linux and macOS
+        never delete them on uninstall or purge: numeric ids are reused and
+        files left behind would change owner. Windows deletes the groups and
+        users the installer itself created (SIDs are never reused), and
+        keeps them across upgrades. Other formats install nothing
+        system-wide and ignore the option with a warning.
+      '';
+      example = literalExpression ''
+        {
+          my-app = { addInstallingUser = true; description = "My App clients"; };
+        }
+      '';
+    };
+
+    users = mkOption {
+      type = types.attrsOf (types.submodule userModule);
+      default = { };
+      description = ''
+        Users the installer creates when they do not exist yet, typically the
+        account a service runs as (`services.*.user`). Same formats and
+        removal rules as `groups`. Windows creates them disabled, with no
+        password: they own files and join groups, and an administrator who
+        needs a log-on account enables it and sets a password.
+      '';
+      example = literalExpression ''
+        {
+          my-app = {
+            description = "My App daemon";
+            home = "/var/lib/my-app";
+            createHome = true;
+            extraGroups = [ "dialout" ];
+          };
+        }
+      '';
+    };
+
     extraFiles = mkOption {
       type = types.attrsOf (types.either types.path types.str);
       default = { };
@@ -1568,98 +1731,178 @@ in
       lib.optional
         (
           builtins.elem format [
-            "msi"
-            "nsis"
-            "exe"
+            "appimage"
+            "flatpak"
+            "snap"
+            "app"
+            "dmg"
+            "brew"
           ]
-          && ports
-          && config.windows.scope == "perUser"
+          && (config.groups != { } || config.users != { })
         )
         (
-          "permissions.network.local ports and anyPort get no firewall rules in a per-user install "
-          + "(they need admin); Windows asks the user on first run instead."
-        );
-
-    assertions = [
-      {
-        assertion =
-          !(
+          "info.groups and info.users are ignored by the ${format} format: it installs nothing "
+          + "system-wide. deb, rpm, archlinux, pkg, productbuild, msi and nsis create them."
+        )
+      ++
+        lib.optional
+          (
             builtins.elem format [
               "msi"
               "nsis"
               "exe"
             ]
-            && config.services != [ ]
+            && ports
             && config.windows.scope == "perUser"
-          );
-        message = "info.services need admin to install; use windows.scope = \"perMachine\".";
-      }
-      {
-        assertion = config.name != "";
-        message = "info.name must be a non-empty string.";
-      }
-      {
-        assertion = config.version != "";
-        message = "info.version must be a non-empty string.";
-      }
-      {
-        assertion =
-          config.appImageRuntime != null
-          || format != "appimage"
-          || target.arch == "x86_64"
-          || target.arch == "aarch64";
-        message =
-          "AppImage runtime auto-fetch is only pinned for x86_64 and aarch64. "
-          + "Supply info.appImageRuntime for arch='${target.arch}'.";
-      }
-      {
-        assertion = config.services == [ ] || format != "appimage";
-        message =
-          "info.services has no effect for the AppImage format — AppImages are "
-          + "single-binary user apps, not system services. Use a deb/rpm/archlinux "
-          + "bundle for service installation on linux.";
-      }
-      {
-        assertion = lib.all (s: s.exec != "") config.services;
-        message = "Every entry in info.services must set a non-empty `exec`.";
-      }
-      {
-        assertion = lib.all (s: s.name != "") config.services;
-        message = "Every entry in info.services must set a non-empty `name`.";
-      }
-      {
-        assertion = lib.all (e: e.name != "" && e.exec != "") config.desktopEntries;
-        message = "Every entry in info.desktopEntries must set non-empty `name` and `exec`.";
-      }
-      {
-        assertion = lib.all (a: !a.exported || (a.id != null && a.id != "")) config.fileAssociations;
-        message =
-          "info.fileAssociations: exported types need an `id` (their UTI / ProgID), missing on: "
-          + lib.concatMapStringsSep ", " (a: "'${a.name}'") (
-            builtins.filter (a: a.exported && (a.id == null || a.id == "")) config.fileAssociations
           )
-          + ".";
-      }
-      {
-        assertion = lib.all (a: lib.all (e: !lib.hasPrefix "." e) a.extensions) config.fileAssociations;
-        message = "info.fileAssociations: write `extensions` without the leading dot (\"pdf\", not \".pdf\").";
-      }
-      {
-        assertion =
-          config.windows.upgradeCode == null
-          ||
-            builtins.match "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}" config.windows.upgradeCode
-            != null;
-        message =
-          "info.windows.upgradeCode must be a GUID of shape "
-          + "'XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX' (got '${toString config.windows.upgradeCode}').";
-      }
-      {
-        assertion = config.macos.entitlements == { } || config.signing.darwin.entitlements == null;
-        message =
-          "info.macos.entitlements and info.signing.darwin.entitlements are both set; "
-          + "keep one: the attribute set, or the path to an entitlements file.";
-      }
-    ];
+          (
+            "permissions.network.local ports and anyPort get no firewall rules in a per-user install "
+            + "(they need admin); Windows asks the user on first run instead."
+          );
+
+    assertions =
+      let
+        isWindows = builtins.elem format [
+          "msi"
+          "nsis"
+          "exe"
+        ];
+        groups = lib.attrValues config.groups;
+        users = lib.attrValues config.users;
+        dupes = xs: lib.unique (builtins.filter (x: lib.count (y: y == x) xs > 1) xs);
+        dupeNames = xs: dupes (map (x: x.name) xs);
+        dupeIds = xs: dupes (builtins.filter (x: x != null) xs);
+        showList = xs: lib.concatMapStringsSep ", " toString xs;
+        # Descriptions land in shell, batch, XML and rpm spec text alike.
+        badDescriptions = map (a: a.name) (
+          builtins.filter (a: builtins.match "[A-Za-z0-9 ._,()/+@-]*" a.description == null) (groups ++ users)
+        );
+        badPaths = map (u: u.name) (
+          builtins.filter (
+            u:
+            lib.any (p: p != null && builtins.match "/[A-Za-z0-9._/+-]*" p == null) [
+              u.home
+              u.shell
+            ]
+          ) users
+        );
+        groupNames = map (g: g.name) groups;
+        userNames = map (u: u.name) users;
+      in
+      [
+        {
+          assertion = !(isWindows && config.services != [ ] && config.windows.scope == "perUser");
+          message = "info.services need admin to install; use windows.scope = \"perMachine\".";
+        }
+        {
+          assertion = !(isWindows && (groups != [ ] || users != [ ]) && config.windows.scope == "perUser");
+          message = "info.groups and info.users need admin to create; use windows.scope = \"perMachine\".";
+        }
+        {
+          assertion = dupeNames groups == [ ] && dupeNames users == [ ];
+          message = "info.groups / info.users: names declared twice: ${
+            showList (dupeNames groups ++ dupeNames users)
+          }.";
+        }
+        {
+          assertion = dupeIds (map (g: g.gid) groups) == [ ] && dupeIds (map (u: u.uid) users) == [ ];
+          message = "info.groups / info.users: ids declared twice: ${
+            showList (dupeIds (map (g: g.gid) groups) ++ dupeIds (map (u: u.uid) users))
+          }.";
+        }
+        {
+          assertion = badDescriptions == [ ];
+          message =
+            "info.groups / info.users: `description` may only use letters, digits, spaces and . _ , ( ) / + @ - "
+            + "(offending: ${showList badDescriptions}).";
+        }
+        {
+          assertion = badPaths == [ ];
+          message =
+            "info.users: `home` and `shell` must be absolute paths of letters, digits and . _ / + - "
+            + "(offending: ${showList badPaths}).";
+        }
+        {
+          assertion = lib.all (u: !u.createHome || u.home != null || !u.system) users;
+          message = "info.users: `createHome` on a system user needs an explicit `home`.";
+        }
+        {
+          assertion = !isWindows || lib.all (n: builtins.stringLength n <= 20) userNames;
+          message = "info.users: Windows user names are at most 20 characters.";
+        }
+        {
+          assertion = !isWindows || lib.intersectLists groupNames userNames == [ ];
+          message =
+            "info.groups / info.users: Windows cannot have a user and a group with the same name ("
+            + showList (lib.intersectLists groupNames userNames)
+            + ").";
+        }
+        {
+          assertion = config.name != "";
+          message = "info.name must be a non-empty string.";
+        }
+        {
+          assertion = config.version != "";
+          message = "info.version must be a non-empty string.";
+        }
+        {
+          assertion =
+            config.appImageRuntime != null
+            || format != "appimage"
+            || target.arch == "x86_64"
+            || target.arch == "aarch64";
+          message =
+            "AppImage runtime auto-fetch is only pinned for x86_64 and aarch64. "
+            + "Supply info.appImageRuntime for arch='${target.arch}'.";
+        }
+        {
+          assertion = config.services == [ ] || format != "appimage";
+          message =
+            "info.services has no effect for the AppImage format — AppImages are "
+            + "single-binary user apps, not system services. Use a deb/rpm/archlinux "
+            + "bundle for service installation on linux.";
+        }
+        {
+          assertion = lib.all (s: s.exec != "") config.services;
+          message = "Every entry in info.services must set a non-empty `exec`.";
+        }
+        {
+          assertion = lib.all (s: s.name != "") config.services;
+          message = "Every entry in info.services must set a non-empty `name`.";
+        }
+        {
+          assertion = lib.all (e: e.name != "" && e.exec != "") config.desktopEntries;
+          message = "Every entry in info.desktopEntries must set non-empty `name` and `exec`.";
+        }
+        {
+          assertion = lib.all (a: !a.exported || (a.id != null && a.id != "")) config.fileAssociations;
+          message =
+            "info.fileAssociations: exported types need an `id` (their UTI / ProgID), missing on: "
+            + lib.concatMapStringsSep ", " (a: "'${a.name}'") (
+              builtins.filter (a: a.exported && (a.id == null || a.id == "")) config.fileAssociations
+            )
+            + ".";
+        }
+        {
+          assertion = lib.all (a: lib.all (e: !lib.hasPrefix "." e) a.extensions) config.fileAssociations;
+          message = "info.fileAssociations: write `extensions` without the leading dot (\"pdf\", not \".pdf\").";
+        }
+        {
+          assertion =
+            config.windows.upgradeCode == null
+            ||
+              builtins.match "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}" config.windows.upgradeCode
+              != null;
+          message =
+            "info.windows.upgradeCode must be a GUID of shape "
+            + "'XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX' (got '${toString config.windows.upgradeCode}').";
+        }
+        {
+          assertion = config.macos.entitlements == { } || config.signing.darwin.entitlements == null;
+          message =
+            "info.macos.entitlements and info.signing.darwin.entitlements are both set; "
+            + "keep one: the attribute set, or the path to an entitlements file.";
+        }
+      ];
   };
 }

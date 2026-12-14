@@ -10,6 +10,7 @@ let
   utils = import ./lib/utils.nix { inherit lib; };
   desktop = import ./lib/desktop.nix { inherit lib; };
   services = import ./lib/services.nix { inherit lib utils; };
+  accounts = import ./lib/accounts.nix { inherit lib; };
   infoLib = import ./lib/info.nix { inherit lib utils; };
   # None of these return a derivation — they're pure string/attrset-rendering
   # libraries — so they're `import`ed, not `callPackage`d. `deps.nix` needs
@@ -242,7 +243,12 @@ in
 
   lib = (prev.lib or { }) // {
     nixBundleApp = {
-      inherit utils desktop services;
+      inherit
+        utils
+        desktop
+        services
+        accounts
+        ;
       inherit (infoLib) normalize;
     };
   };
