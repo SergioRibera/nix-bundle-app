@@ -23,6 +23,13 @@ let
   renderedServices = services.renderAllLaunchd meta.services;
   hasServices = renderedServices != [ ];
 
+  accounts = import ../accounts.nix { inherit lib; };
+  accountsPreinstall = accounts.darwinPreinstall meta;
+  accountsPostinstall = accounts.darwinPostinstall meta;
+  hasPreinstall = accountsPreinstall != "";
+  hasPostinstall = hasServices || accountsPostinstall != "";
+  hasScripts = hasPreinstall || hasPostinstall;
+
   # When services are present we need files at two roots (/Applications and
   # /Library/LaunchDaemons), so we set install-location="/" and lay them out
   # under those subpaths in the Payload.
@@ -48,17 +55,29 @@ let
       <upgrade-bundle>
         <bundle id="${meta.bundleId}"/>
       </upgrade-bundle>
-      ${lib.optionalString hasServices ''<scripts><postinstall file="./postinstall"/></scripts>''}
+      ${lib.optionalString hasScripts ''
+        <scripts>
+          ${lib.optionalString hasPreinstall ''<preinstall file="./preinstall"/>''}
+          ${lib.optionalString hasPostinstall ''<postinstall file="./postinstall"/>''}
+        </scripts>
+      ''}
     </pkg-info>
   '';
 
-  postinstallText = lib.optionalString hasServices ''
+  # Accounts first, so daemons that run as them load cleanly.
+  postinstallText = lib.optionalString hasPostinstall ''
     #!/bin/sh
-    # nix-bundle-app: load launchd services
-    set -e
+    # nix-bundle-app: create accounts, load launchd services
+    ${accountsPostinstall}
     ${lib.concatMapStringsSep "\n" (p: ''
       /bin/launchctl load -w "/Library/LaunchDaemons/${p.filename}" 2>/dev/null || true
     '') renderedServices}
+    exit 0
+  '';
+
+  preinstallText = lib.optionalString hasPreinstall ''
+    #!/bin/sh
+    ${accountsPreinstall}
     exit 0
   '';
 in
@@ -131,19 +150,27 @@ stdenv.mkDerivation {
           "$flat/PackageInfo.tpl" > "$flat/PackageInfo"
         rm "$flat/PackageInfo.tpl"
 
-        ${lib.optionalString hasServices ''
+        ${lib.optionalString hasScripts ''
           mkdir -p "$work/scripts"
-          cat > "$work/scripts/postinstall" <<'POSTINSTALL_EOF'
-          ${postinstallText}
-          POSTINSTALL_EOF
-          chmod 755 "$work/scripts/postinstall"
+          ${lib.optionalString hasPostinstall ''
+            cat > "$work/scripts/postinstall" <<'POSTINSTALL_EOF'
+            ${postinstallText}
+            POSTINSTALL_EOF
+            chmod 755 "$work/scripts/postinstall"
+          ''}
+          ${lib.optionalString hasPreinstall ''
+            cat > "$work/scripts/preinstall" <<'PREINSTALL_EOF'
+            ${preinstallText}
+            PREINSTALL_EOF
+            chmod 755 "$work/scripts/preinstall"
+          ''}
           ( cd "$work/scripts" && find . -print | cpio -o --format=odc 2>/dev/null ) \
             | gzip -9 > "$flat/Scripts"
         ''}
 
         mkdir -p $out
         ( cd "$flat" && xar --compression none -cf "$out/${outFile}" \
-            PackageInfo Bom Payload ${lib.optionalString hasServices "Scripts"} )
+            PackageInfo Bom Payload ${lib.optionalString hasScripts "Scripts"} )
       '';
 
     in
@@ -160,6 +187,8 @@ stdenv.mkDerivation {
       format
       outFile
       appBundle
+      preinstallText
+      postinstallText
       ;
   };
 }
