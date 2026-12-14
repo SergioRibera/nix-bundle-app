@@ -108,7 +108,7 @@ Wildcards (`tar.gz`, `tar.xz`, `tar.zst`, `zip`) are host-agnostic. `brew` works
 
 **File types and links** — `fileAssociations = [ { id; name; extensions; mimeTypes; role; rank; exported; } ]` and `urlSchemes = [ "hello" { scheme; name; } ]`. Linux: `MimeType=` (+ `x-scheme-handler/<scheme>`, `%U`) on desktop entries without their own `mimeTypes`; macOS: `CFBundleDocumentTypes` / `CFBundleURLTypes`; Windows: ProgIDs and `URL Protocol` keys in MSI + NSIS.
 
-**Services** (cross-OS) — `services = [ { name; exec; description; ... } ]`. One struct → systemd unit (linux), launchd plist (`pkg`), NSIS `.bat`s or native MSI `<ServiceInstall>` (windows). See `references/services-desktop.md`.
+**Services** (cross-OS) — `services = [ { name; exec; description; ... } ]`. One struct → systemd unit (linux), launchd plist (`pkg`), NSIS `.bat`s or native MSI `<ServiceInstall>` (windows). An istmo app imports the services it declared in Rust with `istmoServices = ./desktop-services.json;` (combined with native entries). See `references/services-desktop.md`.
 
 **System groups and users** — `groups.<name> = { gid; system; description; addInstallingUser; }` and `users.<name> = { uid; group; extraGroups; description; home; createHome; shell; system; }`. Created when missing, before services start: sysusers.d + `systemd-sysusers` (with a `useradd`/`groupadd` fallback) on deb/rpm/archlinux, `dscl`/`dseditgroup` in the `pkg`/`productbuild` postinstall, `net localgroup`/`net user` batch files on MSI/NSIS (per machine only). Linux and macOS keep accounts on uninstall (id reuse); Windows removes only those it created. Ignored with a warning by appimage/flatpak/snap/app/dmg/brew. See `references/services-desktop.md`.
 
@@ -229,7 +229,13 @@ info.services = [{
 }];
 ```
 
-One struct produces: systemd unit on linux (enabled in `postinst`), launchd plist on darwin `pkg` (loaded by `postinstall`), `install-services.bat`/`uninstall-services.bat` on NSIS, native `<ServiceInstall>`/`<ServiceControl>` on MSI. Per-OS overrides via `services.*.systemd.{unitOverrides,serviceOverrides}`, `services.*.launchd.{processType,keepAlive,...}`, `services.*.windows.{account,start,errorControl}`.
+One struct produces: systemd unit on linux (enabled in `postinst`), launchd plist on darwin `pkg` (loaded by `postinstall`), `install-services.bat`/`uninstall-services.bat` on NSIS, native `<ServiceInstall>`/`<ServiceControl>` on MSI. Per-OS overrides via `services.*.systemd.{unitOverrides,serviceOverrides,serviceLines}`, `services.*.launchd.{processType,keepAlive,exitTimeOut,...}`, `services.*.windows.{account,start,errorControl,failureActions,...}`.
+
+An app built on istmo declares its services in Rust; istmo-build writes `desktop-services.json`, and the bundle registers exactly those:
+
+```nix
+info.istmoServices = ./desktop-services.json;   # strict: unknown keys, scope = "user", unrenderable values fail evaluation
+```
 
 A daemon that runs as its own account declares it too; the installers create it before enabling the service:
 

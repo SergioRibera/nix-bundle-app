@@ -93,7 +93,7 @@ Materialises into:
 | `after` | [str] | `[ "network.target" ]` |
 | `requires` | [str] | `[]` |
 | `wants` | [str] | `[]` |
-| `type` | enum `simple` / `forking` / `oneshot` / `notify` / `dbus` | `"simple"` |
+| `type` | enum `simple` / `exec` / `forking` / `oneshot` / `notify` / `dbus` | `"simple"` |
 | `stdout` / `stderr` | str/null | `null` |
 
 ### Per-OS overrides
@@ -101,24 +101,58 @@ Materialises into:
 `services.*.systemd`:
 - `wantedBy` — defaults to `[ "multi-user.target" ]`.
 - `unitOverrides` — extra `[Unit]` key=value pairs.
-- `serviceOverrides` — extra `[Service]` pairs.
+- `serviceOverrides` — extra `[Service]` pairs; a list is written space separated, `null` drops a generated field (`RestartSec = null;`).
+- `serviceLines` — `[Service]` directives written once per list entry (`DeviceAllow = [ "/dev/net/tun rw" ];`); `""` writes an empty value (`CapabilityBoundingSet = [ "" ];` drops every capability).
 - `installOverrides` — extra `[Install]` pairs.
 
 `services.*.launchd`:
-- `label` — defaults to `<bundleId>.<service-name>`.
+- `label` — defaults to the service `name`.
 - `processType` — `Interactive` / `Background` / `Standard` / `Adaptive`.
-- `keepAlive` — bool or struct.
+- `keepAlive` — bool, or a dict of bool conditions (`{ SuccessfulExit = false; }`: restart only after a failed exit).
 - `runAtLoad` — bool.
 - `throttleInterval` — uint seconds.
+- `exitTimeOut` — seconds between SIGTERM and SIGKILL.
+- `standardOutPath` / `standardErrorPath` — launchd-only log files; the service's `stdout` / `stderr` when null.
 - `abandonProcessGroup` — bool.
 
 `services.*.windows`:
 - `serviceName` — defaults to `name`.
 - `displayName` — defaults to `description`.
-- `account` — `LocalSystem` / `NetworkService` / `LocalService` / explicit `DOMAIN\user`.
-- `start` — `auto` / `demand` / `disabled` / `delayed-auto`.
+- `account` — `LocalSystem` / `NetworkService` / `LocalService` (`NT AUTHORITY\...`, empty password) / `Virtual` (`NT SERVICE\<serviceName>`) / any other name as given (`.\user`, `DOMAIN\user`; needs a password set by an administrator).
+- `start` — `auto` / `delayed-auto` / `demand` / `disabled`.
 - `errorControl` — `ignore` / `normal` / `severe` / `critical`.
 - `depends` — list of windows service names this depends on.
+- `failureActions` — `[ { action = "restart" | "reboot"; delayMs; } ]` for the first, second and later failures (`sc failure`); `failureResetPeriod` (seconds, default 86400); `failureActionsOnNonCrash` (`sc failureflag <name> 1`).
+
+On Windows each service runs its own binary (`<exec basename>.exe` in the install folder, quoted in `binPath=`), and `environment` goes to the service's registry `Environment` value. NSIS sets environment, failure actions and delayed start right after `sc create`; the MSI does it from `configure-services.bat`, a deferred custom action between `InstallServices` and `StartServices`.
+
+## Services declared by an istmo app
+
+istmo-build writes the services an app declares in Rust (`DesktopServiceContract`) to `desktop-services.json` (format `istmo-desktop-services`, version 1). Import it instead of restating them:
+
+```nix
+info.istmoServices = ./desktop-services.json;   # path, or the parsed attrs
+info.services = [ /* native entries are kept and added */ ];
+# as a function: nix-bundle-app.lib.importIstmoServices ./desktop-services.json
+```
+
+Each contract becomes one entry named after its `label`, rendered as istmo renders it:
+
+| istmo | becomes |
+|----|----|
+| `label` | `name`, launchd `label`, `windows.serviceName` |
+| `exec_path` + `args` | `exec` |
+| `description`, `working_directory`, `user`, `group`, `env` | `description`, `workingDirectory`, `user`, `group`, `environment` |
+| `restart` `never`/`on-failure`/`always` | `restart` `no`/`on-failure`/`always`; launchd `keepAlive` `{ SuccessfulExit = false; }` for `on-failure`, else `launchd_keep_alive` (null: `always`); Windows three restarts unless `never` |
+| `restart_delay_ms` | `RestartSec=` (none when null), launchd `throttleInterval` (whole seconds, ≥ 1), Windows restart delay (else 5 s / 10 s / 30 s) |
+| `start_type` `auto`/`manual`/`disabled` | `startAtBoot` (auto only), launchd `runAtLoad`, `windows.start` `auto` (`delayed-auto`) / `demand` / `disabled` |
+| `after`, `systemd.wants`, `systemd.wanted_by` | `after` (exactly; no `network.target`), `wants`, `systemd.wantedBy` (empty: `multi-user.target`) |
+| `stop_timeout_seconds` | `TimeoutStopSec=`, launchd `exitTimeOut`, default Windows failure reset (×2) |
+| `systemd.*` | `type` (`notify` adds `NotifyAccess=main`), `DynamicUser=`, `WatchdogSec=`, capabilities, hardening switches, `RestrictAddressFamilies=`, `SystemCallFilter=`, `<Kind>Directory=` + mode, `ReadWritePaths=` via `serviceOverrides`; `DeviceAllow=` lines, empty bounding set and `extra` via `serviceLines` |
+| `launchd.*` | `standardOutPath`, `standardErrorPath`, `processType` (systemd output is not redirected) |
+| `windows_display_name`, `windows_dependencies`, `windows.*` | `windows.displayName`, `depends`, `account` (null: `user`, else `LocalSystem`), `failureActions`, `failureResetPeriod`, `failureActionsOnNonCrash` |
+
+Evaluation fails, naming the service and field, on: another `format` or `version`; unknown or missing keys at any level; wrong types or enum values; `scope = "user"` (system services only); a relative `exec_path`, or `exec_path`/`args` with whitespace, quotes, `\`, `%`, `$` or `;`; `"`/`%` in description or display name, `%` in `working_directory`, `"`/`\`/`%` in env values, invalid or repeated env names; repeated labels; a `systemd.extra` directive the import already writes.
 
 ## System groups and users
 

@@ -72,9 +72,13 @@ Each entry: `{ name; exec; type ? "Application"; genericName ? null; comment ? n
 Cross-OS service struct. Each entry: `{ name; exec; description ? ""; user ? null; group ? null; workingDirectory ? null; environment ? {}; restart ? "on-failure"; restartSec ? 5; startAtBoot ? true; after ? [ "network.target" ]; requires ? []; wants ? []; type ? "simple"; stdout ? null; stderr ? null; systemd ? {…}; launchd ? {…}; windows ? {…}; }`.
 
 Per-OS overrides only fill gaps the generic struct can't express:
-- `systemd.unitOverrides`, `systemd.serviceOverrides`, `systemd.installOverrides`, `systemd.wantedBy`.
-- `launchd.label`, `launchd.processType`, `launchd.keepAlive`, `launchd.runAtLoad`, `launchd.throttleInterval`, `launchd.abandonProcessGroup`.
-- `windows.serviceName`, `windows.displayName`, `windows.account`, `windows.start`, `windows.errorControl`, `windows.depends`.
+- `systemd.unitOverrides`, `systemd.serviceOverrides` (`null` drops a generated field), `systemd.installOverrides`, `systemd.serviceLines` (one line per entry: `DeviceAllow`, empty `CapabilityBoundingSet=`), `systemd.wantedBy`.
+- `launchd.label`, `launchd.processType`, `launchd.keepAlive` (bool or `{ SuccessfulExit = false; }`), `launchd.runAtLoad`, `launchd.throttleInterval`, `launchd.exitTimeOut`, `launchd.standardOutPath` / `standardErrorPath` (launchd-only logs), `launchd.abandonProcessGroup`.
+- `windows.serviceName`, `windows.displayName`, `windows.account` (`LocalSystem` / `LocalService` / `NetworkService` / `Virtual` / any account name), `windows.start` (`auto` / `delayed-auto` / `demand` / `disabled`), `windows.errorControl`, `windows.depends`, `windows.failureActions` (`[ { action = "restart" | "reboot"; delayMs; } ]`), `windows.failureResetPeriod`, `windows.failureActionsOnNonCrash`. `environment` reaches Windows services too (registry `Environment`).
+
+`type` is `simple` / `exec` / `forking` / `oneshot` / `notify` / `dbus`.
+
+`istmoServices = ./desktop-services.json;` (path or parsed attrs) appends the services an istmo app declared (istmo-build's `desktop-services.json`, format `istmo-desktop-services` v1) to `services`, mapped field for field onto istmo's own renders. Unknown keys, other versions, `scope = "user"` and values the renderers cannot write faithfully fail evaluation. Same import as a function: `lib.importIstmoServices` (flake) / `pkgs.lib.nixBundleApp.importIstmoServices`. Field table: `services-desktop.md`.
 
 ## Format-specific
 
