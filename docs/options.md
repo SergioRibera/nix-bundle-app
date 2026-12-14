@@ -2055,6 +2055,39 @@ null
 
 
 
+## istmoServices
+
+
+
+The ` desktop-services.json ` an istmo app commits (or its contents,
+parsed): each service it declares is appended to ` services `, mapped
+field for field onto what istmo renders\. Unknown keys, unknown format
+versions, per-user services and values the installers cannot write
+faithfully fail evaluation, naming the service and the field\.
+
+
+
+*Type:*
+null or absolute path or (attribute set)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+./desktop-services.json
+```
+
+
+
 ## keepInterpreter
 
 
@@ -2506,8 +2539,6 @@ null
 
 ## permissions\.network\.local\.anyPort
 
-
-
 The app also receives on ports picked at run time (a server on a
 free port, RTP sockets), which no port list can name\. Windows: the
 MSI and NSIS installers add one inbound firewall rule for the
@@ -2530,6 +2561,8 @@ false
 
 
 ## permissions\.network\.local\.reason
+
+
 
 Why the app talks to devices on the local network, shown in the
 permission prompt\. macOS (` NSLocalNetworkUsageDescription `): without
@@ -3039,16 +3072,38 @@ false
 
 
 
-## services\.\*\.launchd\.keepAlive
+## services\.\*\.launchd\.exitTimeOut
 
 
 
-Plist ` KeepAlive `\.
+Plist ` ExitTimeOut `: seconds between SIGTERM and SIGKILL on stop\.
 
 
 
 *Type:*
-boolean
+null or (unsigned integer, meaning >=0)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## services\.\*\.launchd\.keepAlive
+
+
+
+Plist ` KeepAlive `: a bool, or a dict of conditions such as
+` { SuccessfulExit = false; } ` (restart only after a failed exit)\.
+
+
+
+*Type:*
+boolean or attribute set of boolean
 
 
 
@@ -3119,6 +3174,48 @@ boolean
 
 ```nix
 true
+```
+
+
+
+## services\.\*\.launchd\.standardErrorPath
+
+
+
+Plist ` StandardErrorPath `; the service’s ` stderr ` when null\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## services\.\*\.launchd\.standardOutPath
+
+
+
+Plist ` StandardOutPath `; the service’s ` stdout ` when null\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
 ```
 
 
@@ -3333,11 +3430,52 @@ attribute set of unspecified value
 
 
 
+## services\.\*\.systemd\.serviceLines
+
+
+
+` [Service] ` directives written once per list entry, in order, after
+the other fields: directives systemd reads as a list of lines
+(` DeviceAllow= `), and empty values (` CapabilityBoundingSet= ` drops
+every capability)\.
+
+
+
+*Type:*
+attribute set of list of string
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  CapabilityBoundingSet = [
+    ""
+  ];
+  DeviceAllow = [
+    "/dev/net/tun rw"
+    "char-rtc r"
+  ];
+}
+```
+
+
+
 ## services\.\*\.systemd\.serviceOverrides
 
 
 
-Extra ` [Service] ` fields to set/override\.
+Extra ` [Service] ` fields to set/override\. A list is written space
+separated on one line; ` null ` drops a generated field (` RestartSec `)\.
 
 
 
@@ -3407,7 +3545,7 @@ systemd service Type\.
 
 
 *Type:*
-one of “simple”, “forking”, “oneshot”, “notify”, “dbus”
+one of “simple”, “exec”, “forking”, “oneshot”, “notify”, “dbus”
 
 
 
@@ -3486,12 +3624,16 @@ submodule
 
 
 
-Service account (` obj= `)\.
+Service account (` obj= `, MSI ` Account= `): ` LocalSystem `,
+` LocalService ` / ` NetworkService ` (` NT AUTHORITY\... `), ` Virtual `
+(` NT SERVICE\<serviceName> `), or any other account name as given
+(` .\my-app `, ` DOMAIN\user `; one that needs a password gets it from
+an administrator)\.
 
 
 
 *Type:*
-one of “LocalSystem”, “LocalService”, “NetworkService”
+one of “LocalSystem”, “LocalService”, “NetworkService”, “Virtual” or string
 
 
 
@@ -3566,6 +3708,110 @@ one of “normal”, “severe”, “critical”, “ignore”
 
 
 
+## services\.\*\.windows\.failureActions
+
+
+
+` sc failure ... actions= `: what the Service Control Manager does on
+the first, second and later failures\. Empty: nothing\.
+
+
+
+*Type:*
+list of (submodule)
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  {
+    action = "restart";
+    delayMs = 5000;
+  }
+]
+```
+
+
+
+## services\.\*\.windows\.failureActions\.\*\.action
+
+
+
+What the Service Control Manager does\.
+
+
+
+*Type:*
+one of “restart”, “reboot”
+
+
+
+## services\.\*\.windows\.failureActions\.\*\.delayMs
+
+
+
+Milliseconds it waits first\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+## services\.\*\.windows\.failureActionsOnNonCrash
+
+
+
+Apply ` failureActions ` when the service stops itself with an error
+too, not only when it crashes (` sc failureflag <name> 1 `)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+## services\.\*\.windows\.failureResetPeriod
+
+
+
+Seconds without a failure after which the failure count resets (` reset= `)\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+86400
+```
+
+
+
 ## services\.\*\.windows\.serviceName
 
 
@@ -3591,12 +3837,14 @@ null
 
 
 
-Startup type (` start= `)\.
+Startup type (` start= `)\. ` delayed-auto ` starts shortly after the
+other automatic services; the MSI sets it after installing the
+service\.
 
 
 
 *Type:*
-one of “auto”, “demand”, “disabled”
+one of “auto”, “delayed-auto”, “demand”, “disabled”
 
 
 
@@ -4542,8 +4790,6 @@ submodule
 
 ## windows\.arp\.comments
 
-
-
 Free text (` Comments ` / ` ARPCOMMENTS `)\.
 
 
@@ -4763,6 +5009,8 @@ true
 
 
 ## windows\.upgradeCode
+
+
 
 Pinned ` UpgradeCode ` GUID for the MSI\. Derived deterministically from
 ` bundleId ` if null — **pin this once you cut a release**, otherwise
