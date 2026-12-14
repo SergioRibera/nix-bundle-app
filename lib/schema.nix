@@ -310,7 +310,27 @@ let
       serviceOverrides = mkOption {
         type = types.attrsOf types.unspecified;
         default = { };
-        description = "Extra `[Service]` fields to set/override.";
+        description = ''
+          Extra `[Service]` fields to set/override. A list is written space
+          separated on one line; `null` drops a generated field (`RestartSec`).
+        '';
+      };
+      serviceLines = mkOption {
+        type = types.attrsOf (types.listOf types.str);
+        default = { };
+        description = ''
+          `[Service]` directives written once per list entry, in order, after
+          the other fields: directives systemd reads as a list of lines
+          (`DeviceAllow=`), and empty values (`CapabilityBoundingSet=` drops
+          every capability).
+        '';
+        example = {
+          DeviceAllow = [
+            "/dev/net/tun rw"
+            "char-rtc r"
+          ];
+          CapabilityBoundingSet = [ "" ];
+        };
       };
       installOverrides = mkOption {
         type = types.attrsOf types.unspecified;
@@ -333,9 +353,12 @@ let
         description = "Override the `Label` plist key. Defaults to the service `name`.";
       };
       keepAlive = mkOption {
-        type = types.bool;
+        type = types.either types.bool (types.attrsOf types.bool);
         default = true;
-        description = "Plist `KeepAlive`.";
+        description = ''
+          Plist `KeepAlive`: a bool, or a dict of conditions such as
+          `{ SuccessfulExit = false; }` (restart only after a failed exit).
+        '';
       };
       runAtLoad = mkOption {
         type = types.bool;
@@ -351,6 +374,21 @@ let
         type = types.nullOr types.int;
         default = null;
         description = "Plist `ThrottleInterval` (seconds).";
+      };
+      exitTimeOut = mkOption {
+        type = types.nullOr types.ints.unsigned;
+        default = null;
+        description = "Plist `ExitTimeOut`: seconds between SIGTERM and SIGKILL on stop.";
+      };
+      standardOutPath = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Plist `StandardOutPath`; the service's `stdout` when null.";
+      };
+      standardErrorPath = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Plist `StandardErrorPath`; the service's `stderr` when null.";
       };
       processType = mkOption {
         type = types.nullOr (
@@ -380,22 +418,34 @@ let
         description = "Friendly display name (services.msc).";
       };
       account = mkOption {
-        type = types.enum [
+        type = types.either (types.enum [
           "LocalSystem"
           "LocalService"
           "NetworkService"
-        ];
+          "Virtual"
+        ]) types.str;
         default = "LocalSystem";
-        description = "Service account (`obj=`).";
+        description = ''
+          Service account (`obj=`, MSI `Account=`): `LocalSystem`,
+          `LocalService` / `NetworkService` (`NT AUTHORITY\...`), `Virtual`
+          (`NT SERVICE\<serviceName>`), or any other account name as given
+          (`.\my-app`, `DOMAIN\user`; one that needs a password gets it from
+          an administrator).
+        '';
       };
       start = mkOption {
         type = types.enum [
           "auto"
+          "delayed-auto"
           "demand"
           "disabled"
         ];
         default = "auto";
-        description = "Startup type (`start=`).";
+        description = ''
+          Startup type (`start=`). `delayed-auto` starts shortly after the
+          other automatic services; the MSI sets it after installing the
+          service.
+        '';
       };
       errorControl = mkOption {
         type = types.enum [
@@ -411,6 +461,49 @@ let
         type = types.listOf types.str;
         default = [ ];
         description = "Names of services this one depends on.";
+      };
+      failureActions = mkOption {
+        type = types.listOf (
+          types.submodule {
+            options = {
+              action = mkOption {
+                type = types.enum [
+                  "restart"
+                  "reboot"
+                ];
+                description = "What the Service Control Manager does.";
+              };
+              delayMs = mkOption {
+                type = types.ints.unsigned;
+                description = "Milliseconds it waits first.";
+              };
+            };
+          }
+        );
+        default = [ ];
+        description = ''
+          `sc failure ... actions=`: what the Service Control Manager does on
+          the first, second and later failures. Empty: nothing.
+        '';
+        example = [
+          {
+            action = "restart";
+            delayMs = 5000;
+          }
+        ];
+      };
+      failureResetPeriod = mkOption {
+        type = types.ints.unsigned;
+        default = 86400;
+        description = "Seconds without a failure after which the failure count resets (`reset=`).";
+      };
+      failureActionsOnNonCrash = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Apply `failureActions` when the service stops itself with an error
+          too, not only when it crashes (`sc failureflag <name> 1`).
+        '';
       };
     };
   };
@@ -493,6 +586,7 @@ let
       type = mkOption {
         type = types.enum [
           "simple"
+          "exec"
           "forking"
           "oneshot"
           "notify"

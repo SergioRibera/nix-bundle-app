@@ -60,6 +60,20 @@ let
   svcXmlByBin = services.msiServiceXmlByBin meta.services;
   svcBinNames = builtins.attrNames svcXmlByBin;
 
+  # Delayed start, failure actions and environment: `<ServiceInstall>` has
+  # no field for them, so a batch file in the install folder sets them as
+  # LocalSystem after InstallServices, before StartServices starts them.
+  servicesConfigBat = services.renderMsiConfigureBat meta.services;
+  hasServicesConfig = servicesConfigBat != null;
+  servicesConfigActions = lib.optionalString hasServicesConfig ''
+    <Property Id="NBSVCCMD" Value="cmd.exe"/>
+    <CustomAction Id="ServicesConfigure" Property="NBSVCCMD" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="/c &quot;&quot;[INSTALLFOLDER]configure-services.bat&quot;&quot;"/>
+  '';
+  servicesConfigSequence = lib.optionalString hasServicesConfig ''
+    <Custom Action="ServicesConfigure" After="InstallServices">NOT REMOVE="ALL"</Custom>
+  '';
+
   fileAssociations = import ../file-associations.nix { inherit lib; };
   urlSchemes = import ../url-schemes.nix { inherit lib; };
   assocComponent = fileAssociations.wixComponent meta;
@@ -125,12 +139,14 @@ let
     <Custom Action="AccountsRemove" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
   '';
 
-  customActionsXml = lib.optionalString (firewallRules != [ ] || hasAccounts) ''
+  customActionsXml = lib.optionalString (firewallRules != [ ] || hasAccounts || hasServicesConfig) ''
     ${firewallActions}
     ${accountsActions}
+    ${servicesConfigActions}
     <InstallExecuteSequence>
       ${firewallSequence}
       ${accountsSequence}
+      ${servicesConfigSequence}
     </InstallExecuteSequence>
   '';
 
@@ -305,6 +321,11 @@ stdenv.mkDerivation {
       ${accountsBats.uninstall}
       UNINSTALL_ACCOUNTS_EOF
     ''}
+    ${lib.optionalString hasServicesConfig ''
+      cat > payload/configure-services.bat <<'CONFIGURE_SERVICES_EOF'
+      ${servicesConfigBat}
+      CONFIGURE_SERVICES_EOF
+    ''}
     chmod -R u+w payload
 
     ${lib.optionalString hasIcon ''cp "${meta.iconSet}/icon.ico" app-icon.ico''}
@@ -352,6 +373,7 @@ stdenv.mkDerivation {
       outFile
       wxs
       accountsBats
+      servicesConfigBat
       ;
   };
 }

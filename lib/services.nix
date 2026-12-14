@@ -21,6 +21,7 @@ let
       unitOverrides = { };
       serviceOverrides = { };
       installOverrides = { };
+      serviceLines = { };
       wantedBy = [ "multi-user.target" ];
     };
 
@@ -30,6 +31,9 @@ let
       runAtLoad = true;
       abandonProcessGroup = false;
       throttleInterval = null;
+      exitTimeOut = null;
+      standardOutPath = null;
+      standardErrorPath = null;
       processType = null;
     };
 
@@ -40,6 +44,9 @@ let
       start = "auto";
       depends = [ ];
       errorControl = "normal";
+      failureActions = [ ];
+      failureResetPeriod = 86400;
+      failureActionsOnNonCrash = false;
     };
   };
 
@@ -95,9 +102,20 @@ let
         WantedBy = if s.startAtBoot then s.systemd.wantedBy else [ ];
       } s.systemd.installOverrides;
 
+      # One line per entry, so directives systemd reads as a list (`DeviceAllow=`)
+      # repeat and an empty string writes an empty value.
+      repeatedLines = lib.concatLists (
+        lib.mapAttrsToList (k: vs: map (v: "${k}=${v}") vs) s.systemd.serviceLines
+      );
+
       unitBlock = iniSection "Unit" unitKv;
-      serviceBlockBase = iniSection "Service" serviceKv;
-      serviceBlock = if envBlock == null then serviceBlockBase else "${serviceBlockBase}\n${envBlock}";
+      serviceBlock = lib.concatStringsSep "\n" (
+        builtins.filter (b: b != null) ([
+          (iniSection "Service" serviceKv)
+          envBlock
+        ])
+        ++ repeatedLines
+      );
       installBlock = iniSection "Install" installKv;
 
       sections = builtins.filter (b: b != null) [
@@ -132,6 +150,24 @@ let
 
       optInt = k: v: if v == null then null else "  <key>${k}</key><integer>${toString v}</integer>";
 
+      # A bool, or a dict of conditions (`{ SuccessfulExit = false; }`).
+      keepAliveLines =
+        let
+          v = s.launchd.keepAlive;
+        in
+        if builtins.isAttrs v then
+          [
+            "  <key>KeepAlive</key>"
+            "  <dict>"
+          ]
+          ++ lib.mapAttrsToList (k: b: "    <key>${xmlEsc k}</key><${if b then "true" else "false"}/>") v
+          ++ [ "  </dict>" ]
+        else
+          [ (optBool "KeepAlive" v) ];
+
+      stdoutPath = if s.launchd.standardOutPath != null then s.launchd.standardOutPath else s.stdout;
+      stderrPath = if s.launchd.standardErrorPath != null then s.launchd.standardErrorPath else s.stderr;
+
       envBlock =
         if s.environment == { } then
           [ ]
@@ -157,7 +193,9 @@ let
       ++ argvLines
       ++ [
         "  </array>"
-        (optBool "KeepAlive" s.launchd.keepAlive)
+      ]
+      ++ keepAliveLines
+      ++ [
         (optBool "RunAtLoad" s.launchd.runAtLoad)
       ]
       ++ (lib.optional s.launchd.abandonProcessGroup (optBool "AbandonProcessGroup" true))
@@ -165,10 +203,11 @@ let
         (optStr "UserName" s.user)
         (optStr "GroupName" s.group)
         (optStr "WorkingDirectory" s.workingDirectory)
-        (optStr "StandardOutPath" s.stdout)
-        (optStr "StandardErrorPath" s.stderr)
+        (optStr "StandardOutPath" stdoutPath)
+        (optStr "StandardErrorPath" stderrPath)
         (optStr "ProcessType" s.launchd.processType)
         (optInt "ThrottleInterval" s.launchd.throttleInterval)
+        (optInt "ExitTimeOut" s.launchd.exitTimeOut)
       ]
       ++ envBlock
       ++ [
@@ -215,12 +254,58 @@ let
         windows
         ;
       args = execArgs;
+      accountName = windowsAccountName svcName s.windows.account;
+      # `sc failure ... actions=`, empty when the SCM does nothing on failure.
+      failureActions = lib.concatMapStringsSep "/" (
+        a: "${a.action}/${toString a.delayMs}"
+      ) s.windows.failureActions;
     };
+
+  # The account `obj=` / MSI `Account=` names: the built-in ones by their
+  # full name, a virtual account after the service, anything else as given.
+  windowsAccountName =
+    svcName: a:
+    if a == "LocalService" then
+      "NT AUTHORITY\\LocalService"
+    else if a == "NetworkService" then
+      "NT AUTHORITY\\NetworkService"
+    else if a == "Virtual" then
+      "NT SERVICE\\${svcName}"
+    else
+      a;
+
+  # `%` expands variables in a batch file.
+  batEscape = lib.replaceStrings [ "%" ] [ "%%" ];
+
+  # Commands that finish a service's registration after `sc create`: delayed
+  # start (MSI only; `sc create` takes it directly), failure actions and the
+  # environment, a REG_MULTI_SZ the Service Control Manager passes to the
+  # process.
+  windowsConfigLines =
+    raw:
+    {
+      delayedStart ? false,
+    }:
+    let
+      f = windowsServiceFields raw;
+      env = lib.mapAttrsToList (k: v: batEscape "${k}=${toString v}") f.environment;
+    in
+    lib.optional (
+      delayedStart && f.windows.start == "delayed-auto"
+    ) ''sc config "${f.svcName}" start= delayed-auto''
+    ++
+      lib.optional (f.failureActions != "")
+        ''sc failure "${f.svcName}" reset= ${toString f.windows.failureResetPeriod} actions= ${f.failureActions}''
+    ++ lib.optional f.windows.failureActionsOnNonCrash ''sc failureflag "${f.svcName}" 1''
+    ++
+      lib.optional (env != [ ])
+        ''reg add "HKLM\SYSTEM\CurrentControlSet\Services\${f.svcName}" /v Environment /t REG_MULTI_SZ /d "${lib.concatStringsSep "\\0" env}" /f'';
 
   renderWindowsInstall =
     raw:
     {
       exeRelative ? null,
+      binDir ? null,
     }:
     let
       f = windowsServiceFields raw;
@@ -229,20 +314,37 @@ let
           ""
         else
           "depend= " + lib.concatStringsSep "/" f.windows.depends + " ";
-      fullBinPath =
-        if exeRelative != null then
-          "%~dp0${exeRelative}" + (lib.optionalString (f.args != "") " ${f.args}")
+      # The program is quoted inside the command line, so the SCM never
+      # splits an install path holding spaces.
+      program =
+        if binDir != null then
+          "${binDir}${windowsBinName raw}"
+        else if exeRelative != null then
+          "%~dp0${exeRelative}"
         else
-          (normalize raw).exec;
+          null;
       # sc.exe needs the full command-line as a single quoted string after binPath=.
-      binPathQuoted = ''"${fullBinPath}"'';
+      binPathQuoted =
+        if program != null then
+          ''"\"${program}\"${lib.optionalString (f.args != "") " ${f.args}"}"''
+        else
+          ''"${(normalize raw).exec}"'';
+      obj = if lib.hasInfix " " f.accountName then ''"${f.accountName}"'' else f.accountName;
+      # The built-in accounts that have a password take an empty one.
+      password = lib.optionalString (builtins.elem f.windows.account [
+        "LocalService"
+        "NetworkService"
+      ]) ''password= "" '';
+      configLines = lib.concatMapStrings (l: "\n" + l) (windowsConfigLines raw { });
       startCmd = if f.startAtBoot then ''sc start "${f.svcName}"'' else "";
     in
     ''
       sc create "${f.svcName}" binPath= ${binPathQuoted} start= ${f.windows.start} ^
-        DisplayName= "${f.display}" obj= ${f.windows.account} ^
+        DisplayName= "${f.display}" obj= ${obj} ${password}^
         error= ${f.windows.errorControl} ${depends}
-      ${lib.optionalString (f.description != "") ''sc description "${f.svcName}" "${f.description}"''}
+      ${
+        lib.optionalString (f.description != "") ''sc description "${f.svcName}" "${f.description}"''
+      }${configLines}
       ${startCmd}
     '';
 
@@ -269,18 +371,6 @@ let
     in
     lib.last parts;
 
-  # WiX Account= maps our enum to the strings expected by Windows Installer.
-  windowsAccountMsi =
-    a:
-    if a == "LocalSystem" then
-      "LocalSystem"
-    else if a == "LocalService" then
-      "NT AUTHORITY\\LocalService"
-    else if a == "NetworkService" then
-      "NT AUTHORITY\\NetworkService"
-    else
-      a;
-
   renderMsiServiceInstall =
     raw:
     let
@@ -292,7 +382,9 @@ let
       depXml = lib.concatMapStringsSep "\n  " (
         d: ''<ServiceDependency Id="${xmlEsc d}"/>''
       ) f.windows.depends;
-      installOpen = ''<ServiceInstall Id="${svcId}" Name="${xmlEsc f.svcName}" DisplayName="${xmlEsc f.display}" Type="ownProcess" Start="${f.windows.start}" ErrorControl="${f.windows.errorControl}" Account="${windowsAccountMsi f.windows.account}" Vital="yes"${descAttr}${argsAttr}'';
+      # Windows Installer has no delayed start; `windowsConfigLines` sets it.
+      start = if f.windows.start == "delayed-auto" then "auto" else f.windows.start;
+      installOpen = ''<ServiceInstall Id="${svcId}" Name="${xmlEsc f.svcName}" DisplayName="${xmlEsc f.display}" Type="ownProcess" Start="${start}" ErrorControl="${f.windows.errorControl}" Account="${xmlEsc f.accountName}" Vital="yes"${descAttr}${argsAttr}'';
       install =
         if f.windows.depends == [ ] then
           "${installOpen}/>"
@@ -332,6 +424,7 @@ let
     services:
     {
       exeRelative ? null,
+      binDir ? null,
     }:
     if services == [ ] then
       null
@@ -339,7 +432,23 @@ let
       ''
         @echo off
         rem nix-bundle-app: install Windows services
-        ${lib.concatMapStringsSep "\n" (s: renderWindowsInstall s { inherit exeRelative; }) services}
+        ${lib.concatMapStringsSep "\n" (s: renderWindowsInstall s { inherit exeRelative binDir; }) services}
+      '';
+
+  # What `<ServiceInstall>` cannot express, run by the MSI after it installs
+  # the services and before it starts them; null when nothing needs it.
+  renderMsiConfigureBat =
+    services:
+    let
+      lines = lib.concatMap (s: windowsConfigLines s { delayedStart = true; }) services;
+    in
+    if lines == [ ] then
+      null
+    else
+      ''
+        @echo off
+        rem nix-bundle-app: configure Windows services
+        ${lib.concatStringsSep "\n" lines}
       '';
 
   renderWindowsUninstallBat =
@@ -368,6 +477,8 @@ in
     serviceBinName
     windowsBinName
     renderMsiServiceInstall
+    renderMsiConfigureBat
     msiServiceXmlByBin
+    windowsConfigLines
     ;
 }
