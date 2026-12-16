@@ -15,6 +15,18 @@ let
 
   scripts = helpers.bundler.installScripts;
 
+  msiOnPath = helpers.bundler.bundle {
+    drv = helpers.drvWin;
+    format = "msi";
+    target = {
+      arch = "x86_64";
+      os = "windows";
+    };
+    info = info // {
+      windows.addToPath = true;
+    };
+  };
+
   # Two products; `tool` has a tar.gz for the host so the script can
   # install it without root.
   hostArch = if pkgs.stdenv.hostPlatform.isAarch64 then "aarch64" else "x86_64";
@@ -85,6 +97,16 @@ let
   };
 in
 {
+  msi-add-to-path = pkgs.runCommand "msi-add-to-path" { nativeBuildInputs = [ pkgs.msitools ]; } ''
+    set -eu
+    f=$(echo ${msiOnPath}/*.msi)
+    msiinfo export "$f" Environment > env
+    cat env
+    grep -q 'PATH.*\[INSTALLFOLDER\]' env
+    mkdir -p $out
+    echo ok > $out/result
+  '';
+
   install-scripts-products =
     pkgs.runCommand "install-scripts-products"
       {

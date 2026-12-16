@@ -242,12 +242,32 @@ let
         </Directory>
 
         ${lib.concatMapStrings (s: shortcutComponent s.id s.dir) shortcuts}
+        ${lib.optionalString win.addToPath ''
+          <DirectoryRef Id="INSTALLFOLDER">
+            <Component Id="PathEntry" Guid="*">
+              <Environment Id="PathEntryValue"
+                           Name="PATH"
+                           Value="[INSTALLFOLDER]"
+                           Action="set"
+                           Part="last"
+                           Permanent="no"
+                           System="${if perUser then "no" else "yes"}"/>
+              <RegistryValue Root="${if perUser then "HKCU" else "HKLM"}"
+                             Key="Software\${esc meta.name}"
+                             Name="PathEntry"
+                             Type="integer"
+                             Value="1"
+                             KeyPath="yes"/>
+            </Component>
+          </DirectoryRef>
+        ''}
         ${assocComponent}
         ${schemeComponent}
         ${customActionsXml}
         <Feature Id="MainFeature" Title="${esc meta.displayName}" Level="1">
           <ComponentGroupRef Id="MainComponents"/>
           ${lib.concatMapStrings (s: ''<ComponentRef Id="${s.id}"/>'') shortcuts}
+          ${lib.optionalString win.addToPath ''<ComponentRef Id="PathEntry"/>''}
           ${lib.optionalString (assocComponent != "") ''<ComponentRef Id="FileAssociations"/>''}
           ${lib.optionalString (schemeComponent != "") ''<ComponentRef Id="UrlSchemes"/>''}
         </Feature>

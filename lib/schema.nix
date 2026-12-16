@@ -1210,6 +1210,15 @@ let
 
   windowsModule = {
     options = {
+      addToPath = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Append the install directory to `PATH` (the system one, or the
+          user's for a per-user install) so its executables run from any
+          shell; uninstalling removes it. MSI only.
+        '';
+      };
       installDirName = mkOption {
         type = types.nullOr types.str;
         default = null;

@@ -4835,6 +4835,29 @@ submodule
 
 
 
+## windows\.addToPath
+
+
+
+Append the install directory to ` PATH ` (the system one, or the
+user’s for a per-user install) so its executables run from any
+shell; uninstalling removes it\. MSI only\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
 ## windows\.arp
 
 
