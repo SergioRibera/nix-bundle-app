@@ -4986,6 +4986,40 @@ null
 
 
 
+## windows\.mainExecutable
+
+
+
+Executable (without ` .exe `) that the start-menu and desktop
+shortcuts, URL protocols and file associations open\. Defaults to
+the bundle’s name\. Set it when the app’s windowed binary is not
+the one named after the bundle, e\.g\. a console command line
+` myapp.exe ` next to a windowed ` myapp-gui.exe ` (Windows file names
+ignore case, so the two cannot differ only in case)\.
+
+
+
+*Type:*
+null or string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"myapp-gui"
+```
+
+
+
 ## windows\.publisher
 
 
