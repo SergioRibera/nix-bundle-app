@@ -1,0 +1,155 @@
+# `installScripts` with several products named by entries (no bundle is
+# built), run against a local release directory: the product argument
+# picks the artifact, SHA256SUMS is required and checked. Plus the linux
+# `pathBinaries` and `conflicts` options.
+{ helpers }:
+
+let
+  inherit (helpers)
+    drv
+    info
+    pkgs
+    canRpm
+    ;
+  inherit (pkgs) lib;
+
+  scripts = helpers.bundler.installScripts;
+
+  # Two products; `tool` has a tar.gz for the host so the script can
+  # install it without root.
+  hostArch = if pkgs.stdenv.hostPlatform.isAarch64 then "aarch64" else "x86_64";
+  hostOs = if pkgs.stdenv.hostPlatform.isDarwin then "darwin" else "linux";
+  installers = scripts {
+    releaseUrl = "file://@RELEASE@/v\${VERSION}";
+    version = "1.2.3";
+    defaultProduct = "app";
+    products = {
+      app = {
+        name = "demo-app";
+        displayName = "Demo App";
+        entries = [
+          {
+            arch = hostArch;
+            os = hostOs;
+            format = "tar.gz";
+            outFile = "demo-app-1.2.3-${hostArch}.tar.gz";
+          }
+          {
+            arch = "x86_64";
+            os = "windows";
+            format = "msi";
+            outFile = "demo-app-1.2.3-x64.msi";
+          }
+        ];
+      };
+      tool = {
+        name = "demo-tool";
+        entries = [
+          {
+            arch = hostArch;
+            os = hostOs;
+            format = "tar.gz";
+            outFile = "demo-tool-1.2.3-${hostArch}.tar.gz";
+          }
+        ];
+      };
+    };
+  };
+
+  pathInfo = info // {
+    name = "hello";
+    pathBinaries = [ "hello" ];
+    conflicts = [ "hello-headless" ];
+  };
+  deb = helpers.bundler.bundle {
+    inherit drv;
+    format = "deb";
+    info = pathInfo;
+  };
+  rpm = helpers.bundler.bundle {
+    inherit drv;
+    format = "rpm";
+    info = pathInfo;
+  };
+in
+{
+  install-scripts-products =
+    pkgs.runCommand "install-scripts-products"
+      {
+        nativeBuildInputs = [
+          pkgs.curl
+          pkgs.gnutar
+          pkgs.gzip
+        ];
+      }
+      ''
+        set -eu
+        sh -n ${installers}/install.sh
+        grep -q 'demo-tool' ${installers}/INSTALL.md
+        grep -q '\[string\]\$Product' ${installers}/install.ps1
+
+        rel=$PWD/release/v1.2.3
+        mkdir -p "$rel" pkg/app pkg/tool
+        printf '#!/bin/sh\necho app\n' > pkg/app/demo-app
+        printf '#!/bin/sh\necho tool\n' > pkg/tool/demo-tool
+        chmod +x pkg/app/demo-app pkg/tool/demo-tool
+        tar -czf "$rel/demo-app-1.2.3-${hostArch}.tar.gz" -C pkg/app .
+        tar -czf "$rel/demo-tool-1.2.3-${hostArch}.tar.gz" -C pkg/tool .
+        sed "s|@RELEASE@|$PWD/release|" ${installers}/install.sh > install.sh
+
+        export HOME=$PWD/home
+        # No SHA256SUMS: refused.
+        if sh install.sh tool --dir "$PWD/bin" 2>err; then
+          echo "installed without SHA256SUMS" >&2; exit 1
+        fi
+        grep -q SHA256SUMS err
+
+        (cd "$rel" && sha256sum -- *.tar.gz > SHA256SUMS)
+        sh install.sh tool --dir "$PWD/bin"
+        [ "$("$PWD/bin/demo-tool")" = tool ]
+        # The default product.
+        sh install.sh --dir "$PWD/bin"
+        [ "$("$PWD/bin/demo-app")" = app ]
+        sh install.sh --list | grep -q 'tool .* tar.gz -> demo-tool-1.2.3'
+        if sh install.sh nope 2>err; then exit 1; fi
+        grep -q "unknown product" err
+
+        # A tampered artifact: refused.
+        echo tampered >> "$rel/demo-tool-1.2.3-${hostArch}.tar.gz"
+        if sh install.sh tool --dir "$PWD/bin2" 2>err; then
+          echo "installed a tampered artifact" >&2; exit 1
+        fi
+        grep -q "SHA256 mismatch" err
+        [ ! -e "$PWD/bin2/demo-tool" ]
+
+        # Not listed: refused.
+        (cd "$rel" && sha256sum -- demo-app-*.tar.gz > SHA256SUMS)
+        if sh install.sh tool --dir "$PWD/bin3" 2>err; then exit 1; fi
+        grep -q "not listed" err
+
+        mkdir -p $out
+        echo ok > $out/result
+      '';
+
+  path-binaries-conflicts-deb =
+    pkgs.runCommand "path-binaries-conflicts-deb" { nativeBuildInputs = [ pkgs.dpkg ]; }
+      ''
+        set -eu
+        f=$(echo ${deb}/*.deb)
+        dpkg-deb -f "$f" Conflicts | grep -qx 'hello-headless'
+        dpkg-deb -c "$f" | grep -q './usr/bin/hello -> ../../opt/hello/bin/hello'
+        mkdir -p $out
+        echo ok > $out/result
+      '';
+}
+// lib.optionalAttrs canRpm {
+  path-binaries-conflicts-rpm =
+    pkgs.runCommand "path-binaries-conflicts-rpm" { nativeBuildInputs = [ pkgs.rpm ]; }
+      ''
+        set -eu
+        f=$(echo ${rpm}/*.rpm)
+        rpm -qp --conflicts "$f" | grep -qx 'hello-headless'
+        mkdir -p $out
+        echo ok > $out/result
+      '';
+}

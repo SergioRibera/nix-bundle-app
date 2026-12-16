@@ -4,23 +4,32 @@
 # the matrix + an `install.sh` (Linux/macOS) + `install.ps1` (Windows) +
 # `SHA256SUMS`.
 #
-# The install scripts know about ALL configured (arch, os, format) entries.
-# At runtime they detect the host (uname / OS-release / processor arch) and
-# walk a per-OS preference list to pick the best format actually present in
-# the matrix:
+# The install scripts know about ALL configured (product, arch, os, format)
+# entries. At runtime they detect the host (uname / OS-release / processor
+# arch) and walk a per-OS preference list to pick the best format actually
+# present for the chosen product:
 #
 #   linux (Debian/Ubuntu)     → deb       → tar.gz/xz/zst → appimage → zip → rpm/archlinux
 #   linux (Fedora/RHEL/SUSE)  → rpm       → tar.gz/xz/zst → appimage → zip → deb/archlinux
 #   linux (Arch/Manjaro)      → archlinux → tar.gz/xz/zst → appimage → zip → deb/rpm
 #   linux (other / unknown)   → tar.gz    → tar.xz/zst    → appimage → zip → deb/rpm/archlinux
 #   darwin                    → pkg       → dmg           → tar.gz/xz/zst → zip → app
-#   windows                   → msi       → zip
+#   windows                   → msi       → nsis          → zip
 #
 # `--format X` forces a specific format (must be configured for the host).
-# Any format not in the matrix is silently skipped from the fallback chain,
-# so users only get install logic for what the bundler actually emits.
+# Any format not configured is skipped from the fallback chain.
+#
+# Every download is checked against the release's `SHA256SUMS`: a missing
+# list, a file it does not name or a mismatch stops the installer.
+#
+# The scripts only need each artifact's file name, which is known at
+# evaluation time (`passthru.outFile`), so `installScripts` builds no
+# bundle: artifacts built on other machines (macOS runners, cross builds)
+# can be named by entries instead of derivations.
 
 let
+  utils = import ./utils.nix { inherit lib; };
+
   archToUname =
     a:
     {
@@ -77,43 +86,149 @@ let
   # Sort entries deterministically so generated scripts hash stably.
   sortEntries = lib.sort (a: b: "${a.arch}:${a.os}:${a.format}" < "${b.arch}:${b.os}:${b.format}");
 
+  # `{ info; matrix; }` → bundles (built only when their output is read).
+  bundlesOf =
+    bundlerBundle:
+    { info, matrix }:
+    sortEntries (
+      map (
+        e:
+        let
+          bundle = buildBundle bundlerBundle info e;
+        in
+        {
+          inherit (e)
+            targetKey
+            arch
+            os
+            format
+            ;
+          drv = bundle;
+          outFile =
+            bundle.passthru.outFile
+              or (throw "Bundle ${e.targetKey}/${e.format} lacks passthru.outFile; can't include in release");
+        }
+      ) (flattenMatrix matrix)
+    );
+
+  # One product of an install script: its package names and artifacts.
+  #   { name; displayName ? null; entries = [ { arch; os; format; outFile; } ]; }
+  # or { info; matrix; } (names read from the bundles, nothing built).
+  mkProduct =
+    bundlerBundle: key: p:
+    let
+      fromMatrix = p ? matrix;
+      bundles = if fromMatrix then bundlesOf bundlerBundle { inherit (p) info matrix; } else [ ];
+      headInfo = (lib.head bundles).drv.passthru.info;
+      name = if fromMatrix then headInfo.name else p.name;
+      displayName =
+        if fromMatrix then
+          headInfo.displayName
+        else if (p.displayName or null) != null then
+          p.displayName
+        else
+          p.name;
+      entries =
+        if fromMatrix then
+          map (b: {
+            inherit (b)
+              arch
+              os
+              format
+              outFile
+              ;
+          }) bundles
+        else
+          sortEntries (
+            map (
+              e:
+              assert lib.assertMsg (
+                e ? arch && e ? os && e ? format && e ? outFile
+              ) "installScripts: product ${key}: every entry needs arch, os, format and outFile";
+              e
+            ) p.entries
+          );
+    in
+    assert lib.assertMsg (
+      builtins.match "[a-z0-9][a-z0-9_-]*" key != null
+    ) "installScripts: product key `${key}` must match [a-z0-9][a-z0-9_-]*";
+    {
+      inherit
+        key
+        name
+        displayName
+        entries
+        ;
+      debName = utils.debName name;
+      appBundleName = "${displayName}.app";
+    };
+
+  entryKey = p: e: "${p.key}:${archToUname e.arch}:${osToUname e.os}:${e.format}";
+
   mkBashCases =
-    entries:
-    lib.concatMapStringsSep "\n          " (
-      e: ''"${archToUname e.arch}:${osToUname e.os}:${e.format}") echo "${e.outFile}"; return ;;''
-    ) entries;
+    products:
+    lib.concatMapStringsSep "\n    " (
+      p:
+      lib.concatMapStringsSep "\n    " (
+        e: ''"${entryKey p e}") echo "${e.outFile}"; return ;;''
+      ) p.entries
+    ) products;
 
   mkPwshCases =
-    entries:
-    lib.concatMapStringsSep "\n            " (
-      e: ''"${archToUname e.arch}:${osToUname e.os}:${e.format}" { return "${e.outFile}" }''
-    ) entries;
+    products:
+    lib.concatMapStringsSep "\n      " (
+      p: lib.concatMapStringsSep "\n      " (e: ''"${entryKey p e}" { return "${e.outFile}" }'') p.entries
+    ) products;
 
   mkListing =
-    entries:
+    products:
     lib.concatMapStringsSep "\n" (
-      e: "  ${archToUname e.arch} ${osToUname e.os} ${e.format} -> ${e.outFile}"
-    ) entries;
+      p:
+      lib.concatMapStringsSep "\n" (
+        e: "  ${p.key} ${archToUname e.arch} ${osToUname e.os} ${e.format} -> ${e.outFile}"
+      ) p.entries
+    ) products;
+
+  # `case` arms mapping a product key to one of its fields.
+  mkFieldCases =
+    field: products: lib.concatMapStringsSep "\n    " (p: "${p.key}) echo '${p.${field}}' ;;") products;
+
+  mkPwshFieldCases =
+    field: products:
+    lib.concatMapStringsSep "\n      " (p: ''"${p.key}" { return '${p.${field}}' }'') products;
 
   expandUrl = url: version: builtins.replaceStrings [ "\${VERSION}" ] [ version ] url;
 
+  usageProduct =
+    products: defaultProduct:
+    if builtins.length products == 1 then
+      ""
+    else
+      " [${lib.concatMapStringsSep "|" (p: p.key) products}]";
+
   mkInstallMd =
     {
-      name,
       version,
       releaseUrl,
-      entries,
+      products,
+      defaultProduct,
     }:
     let
       url = expandUrl releaseUrl version;
-      hasLinux = lib.any (e: e.os == "linux") entries;
-      hasDarwin = lib.any (e: e.os == "darwin") entries;
-      hasWindows = lib.any (e: e.os == "windows") entries;
-      shBlock = lib.optionalString (hasLinux || hasDarwin) ''
+      all = lib.concatMap (p: map (e: e // { product = p; }) p.entries) products;
+      hasUnix = lib.any (e: e.os == "linux" || e.os == "darwin") all;
+      hasWindows = lib.any (e: e.os == "windows") all;
+      single = builtins.length products == 1;
+      title = if single then "${(lib.head products).name} ${version}" else version;
+      shArg = p: if single then "" else " -s -- ${p.key}";
+      psArg = p: if single then "" else " ${p.key}";
+      shBlock = lib.optionalString hasUnix ''
         ### Linux / macOS
 
         ```sh
-        curl -fsSL ${url}/install.sh | sh
+        ${lib.concatMapStringsSep "\n" (p: "curl -fsSL ${url}/install.sh | sh${shArg p}") (
+          builtins.filter (p: lib.any (e: e.os != "windows") p.entries) products
+        )}
         ```
 
       '';
@@ -121,40 +236,44 @@ let
         ### Windows (PowerShell)
 
         ```powershell
-        iwr ${url}/install.ps1 -OutFile install.ps1; .\install.ps1
+        iwr ${url}/install.ps1 -OutFile install.ps1
+        ${lib.concatMapStringsSep "\n" (p: ".\\install.ps1${psArg p}") (
+          builtins.filter (p: lib.any (e: e.os == "windows") p.entries) products
+        )}
         ```
 
       '';
       tableRow =
         e:
-        "| ${archToUname e.arch} | ${osToUname e.os} | `${e.format}` | [`${e.outFile}`](${url}/${e.outFile}) |";
-      table = lib.concatMapStringsSep "\n" tableRow entries;
+        "| ${e.product.key} | ${archToUname e.arch} | ${osToUname e.os} | `${e.format}` | [`${e.outFile}`](${url}/${e.outFile}) |";
+      table = lib.concatMapStringsSep "\n" tableRow all;
     in
     ''
-      ## Install ${name} ${version}
+      ## Install ${title}
 
-      ${shBlock}${psBlock}Options: `--format <fmt>`, `--version vX.Y.Z`, `--uninstall`, `--list`, `--help`.
+      ${shBlock}${psBlock}Options: `--format <fmt>`, `--version vX.Y.Z`, `--uninstall`, `--list`, `--help`.${
+        lib.optionalString (
+          !single && defaultProduct != null
+        ) " Without a product, `${defaultProduct}` is installed."
+      }
 
-      The installer auto-detects your distro and picks the best matching package — `.deb`, `.rpm`, `.pkg.tar.zst`, `.msi`, or a tarball fallback.
+      The installer auto-detects your distro and picks the best matching package — `.deb`, `.rpm`, `.pkg.tar.zst`, `.pkg`, `.msi`, or a tarball fallback — and checks it against [`SHA256SUMS`](${url}/SHA256SUMS) before installing.
 
       ### Bundles in this release
 
-      | Arch | OS | Format | File |
-      |------|----|--------|------|
+      | Product | Arch | OS | Format | File |
+      |---------|------|----|--------|------|
       ${table}
 
       All artifacts: <${url}/>
-
-      Verify downloads against [`SHA256SUMS`](${url}/SHA256SUMS).
     '';
 
   mkInstallSh =
     {
-      name,
-      appBundleName,
       version,
       releaseUrl,
-      entries,
+      products,
+      defaultProduct,
     }:
     ''
       #!/bin/sh
@@ -162,8 +281,15 @@ let
       # Picks the best configured format for the host. Use --format to override.
       set -eu
 
-      NAME='${name}'
-      APP_BUNDLE='${appBundleName}'
+      PRODUCTS='${lib.concatMapStringsSep " " (p: p.key) products}'
+      DEFAULT_PRODUCT='${
+        if defaultProduct != null then
+          defaultProduct
+        else if builtins.length products == 1 then
+          (lib.head products).key
+        else
+          ""
+      }'
       DEFAULT_VERSION='${version}'
       DEFAULT_RELEASE_URL='${releaseUrl}'
 
@@ -171,42 +297,77 @@ let
       RELEASE_URL=''${RELEASE_URL:-$DEFAULT_RELEASE_URL}
       INSTALL_DIR=''${INSTALL_DIR:-"$HOME/.local/bin"}
       FORMAT=''${FORMAT:-}
+      PRODUCT=''${PRODUCT:-}
       UNINSTALL=0
 
       usage() {
         cat <<EOF
-      $NAME installer.
+      Installer for $PRODUCTS.
 
-      Usage: install.sh [options]
+      Usage: install.sh${usageProduct products defaultProduct} [options]
         --version vX.Y.Z   pin a specific release
         --format FMT       force a configured format
         --dir DIR          install dir for tarball/zip/appimage (default: \$HOME/.local/bin)
         --uninstall        remove the package / binary
-        --list             list configured (arch, os, format) entries
+        --list             list configured (product, arch, os, format) entries
         -h, --help         this help
 
-      Env vars: VERSION, RELEASE_URL, INSTALL_DIR, FORMAT, SUDO.
+      Env vars: PRODUCT, VERSION, RELEASE_URL, INSTALL_DIR, FORMAT, SUDO.
       EOF
       }
 
       list_entries() {
         cat <<EOF
       Configured bundles:
-      ${mkListing entries}
+      ${mkListing products}
       EOF
+      }
+
+      die() {
+        echo "error: $*" >&2
+        exit 1
       }
 
       while [ "$#" -gt 0 ]; do
         case "$1" in
-          --version)   VERSION="''${2#v}"; shift 2 ;;
-          --format)    FORMAT="$2"; shift 2 ;;
-          --dir)       INSTALL_DIR="$2"; shift 2 ;;
+          --version)   [ "$#" -ge 2 ] || die "--version needs a value"; VERSION="''${2#v}"; shift 2 ;;
+          --format)    [ "$#" -ge 2 ] || die "--format needs a value"; FORMAT="$2"; shift 2 ;;
+          --dir)       [ "$#" -ge 2 ] || die "--dir needs a value"; INSTALL_DIR="$2"; shift 2 ;;
           --uninstall) UNINSTALL=1; shift ;;
           --list)      list_entries; exit 0 ;;
           -h|--help)   usage; exit 0 ;;
-          *)           echo "unknown arg: $1" >&2; usage >&2; exit 1 ;;
+          -*)          echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+          *)
+            [ -z "$PRODUCT" ] || die "one product at a time (got $PRODUCT and $1)"
+            PRODUCT=$1; shift ;;
         esac
       done
+
+      [ -n "$PRODUCT" ] || PRODUCT=$DEFAULT_PRODUCT
+      [ -n "$PRODUCT" ] || { usage >&2; die "name a product: $PRODUCTS"; }
+      case " $PRODUCTS " in
+        *" $PRODUCT "*) ;;
+        *) die "unknown product '$PRODUCT' (one of: $PRODUCTS)" ;;
+      esac
+
+      name_of() {
+        case "$1" in
+          ${mkFieldCases "name" products}
+        esac
+      }
+      deb_name_of() {
+        case "$1" in
+          ${mkFieldCases "debName" products}
+        esac
+      }
+      bundle_of() {
+        case "$1" in
+          ${mkFieldCases "appBundleName" products}
+        esac
+      }
+      NAME=$(name_of "$PRODUCT")
+      DEB_NAME=$(deb_name_of "$PRODUCT")
+      APP_BUNDLE=$(bundle_of "$PRODUCT")
 
       RELEASE_URL=$(printf '%s' "$RELEASE_URL" | sed "s|\''${VERSION}|$VERSION|g")
 
@@ -215,19 +376,23 @@ let
       case "$ARCH" in amd64) ARCH=x86_64 ;; arm64) ARCH=aarch64 ;; esac
 
       SUDO=''${SUDO:-}
-      if [ -z "$SUDO" ] && [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-        SUDO=sudo
+      if [ -z "$SUDO" ] && [ "$(id -u)" -ne 0 ]; then
+        if command -v sudo >/dev/null 2>&1; then
+          SUDO=sudo
+        elif command -v doas >/dev/null 2>&1; then
+          SUDO=doas
+        fi
       fi
 
       file_for() {
         case "$1" in
-          ${mkBashCases entries}
+          ${mkBashCases products}
           *) return 1 ;;
         esac
       }
 
       has_format() {
-        file_for "$ARCH:$OS:$1" >/dev/null 2>&1
+        file_for "$PRODUCT:$ARCH:$OS:$1" >/dev/null 2>&1
       }
 
       detect_distro_format() {
@@ -237,7 +402,7 @@ let
           family=" ''${ID:-} ''${ID_LIKE:-} "
           case "$family" in
             *" debian "*|*" ubuntu "*) echo deb; return ;;
-            *" fedora "*|*" rhel "*|*" centos "*|*" suse "*|*" opensuse-tumbleweed "*|*" opensuse-leap "*)
+            *" fedora "*|*" rhel "*|*" centos "*|*" suse "*|*" opensuse "*|*" opensuse-tumbleweed "*|*" opensuse-leap "*)
               echo rpm; return ;;
             *" arch "*|*" manjaro "*|*" endeavouros "*) echo archlinux; return ;;
           esac
@@ -252,7 +417,7 @@ let
       pick_format() {
         if [ -n "$FORMAT" ]; then
           if has_format "$FORMAT"; then echo "$FORMAT"; return; fi
-          echo "format '$FORMAT' is not configured for $ARCH on $OS" >&2
+          echo "format '$FORMAT' is not configured for $PRODUCT on $ARCH $OS" >&2
           return 1
         fi
         case "$OS" in
@@ -269,7 +434,7 @@ let
             done
             ;;
           MINGW*|MSYS*|CYGWIN*|Windows*)
-            for f in msi zip; do
+            for f in msi nsis zip; do
               if has_format "$f"; then echo "$f"; return; fi
             done
             ;;
@@ -277,33 +442,57 @@ let
         return 1
       }
 
+      fetch() {
+        if command -v curl >/dev/null 2>&1; then
+          curl -fsSL "$1" -o "$2"
+        elif command -v wget >/dev/null 2>&1; then
+          wget -qO "$2" "$1"
+        else
+          die "need curl or wget on PATH"
+        fi
+      }
+
+      sha256_of() {
+        if command -v sha256sum >/dev/null 2>&1; then
+          sha256sum "$1" | awk '{print $1}'
+        elif command -v shasum >/dev/null 2>&1; then
+          shasum -a 256 "$1" | awk '{print $1}'
+        elif command -v openssl >/dev/null 2>&1; then
+          openssl dgst -sha256 "$1" | awk '{print $NF}'
+        else
+          return 1
+        fi
+      }
+
+      # Refuses to go on unless SHA256SUMS lists the file with this hash.
       verify_sha256() {
         src=$1; file=$2
-        if command -v curl >/dev/null 2>&1; then
-          curl -fsSL "$RELEASE_URL/SHA256SUMS" -o "$tmp/sums" 2>/dev/null || true
-        elif command -v wget >/dev/null 2>&1; then
-          wget -qO "$tmp/sums" "$RELEASE_URL/SHA256SUMS" 2>/dev/null || true
-        fi
-        if [ -s "$tmp/sums" ] && command -v sha256sum >/dev/null 2>&1; then
-          expected=$(awk -v f="$file" '$2==f {print $1; exit}' "$tmp/sums")
-          if [ -n "$expected" ]; then
-            actual=$(sha256sum "$src" | awk '{print $1}')
-            if [ "$expected" != "$actual" ]; then
-              echo "SHA256 mismatch for $file (expected $expected, got $actual)" >&2
-              exit 1
-            fi
-            echo "SHA256 verified."
-          fi
-        fi
+        fetch "$RELEASE_URL/SHA256SUMS" "$tmp/sums" || die "cannot download $RELEASE_URL/SHA256SUMS"
+        expected=$(awk -v f="$file" '{ n = $2; sub(/^\*/, "", n); sub(/^\.\//, "", n) } n == f { print $1; exit }' "$tmp/sums")
+        [ -n "$expected" ] || die "$file is not listed in SHA256SUMS"
+        actual=$(sha256_of "$src") || die "need sha256sum, shasum or openssl to verify the download"
+        [ "$expected" = "$actual" ] || die "SHA256 mismatch for $file (expected $expected, got $actual)"
+        echo "SHA256 verified."
       }
 
       do_uninstall() {
         case "$1" in
-          deb)        $SUDO dpkg -r "$NAME" 2>/dev/null || true ;;
-          rpm)        $SUDO rpm  -e "$NAME" 2>/dev/null || true ;;
-          archlinux)  $SUDO pacman -R --noconfirm "$NAME" 2>/dev/null || true ;;
+          deb)
+            if command -v apt-get >/dev/null 2>&1; then
+              $SUDO apt-get remove -y "$DEB_NAME"
+            else
+              $SUDO dpkg -r "$DEB_NAME"
+            fi
+            ;;
+          rpm)
+            if   command -v dnf    >/dev/null 2>&1; then $SUDO dnf remove -y "$NAME"
+            elif command -v zypper >/dev/null 2>&1; then $SUDO zypper --non-interactive remove "$NAME"
+            else                                          $SUDO rpm -e "$NAME"
+            fi
+            ;;
+          archlinux)  $SUDO pacman -R --noconfirm "$NAME" ;;
           pkg|dmg|app)
-            $SUDO rm -rf "/Applications/$APP_BUNDLE" "/opt/$NAME" 2>/dev/null || true ;;
+            $SUDO rm -rf "/Applications/$APP_BUNDLE" ;;
           appimage)
             rm -f "$INSTALL_DIR/$NAME.AppImage" "$INSTALL_DIR/$NAME" ;;
           *)          rm -f "$INSTALL_DIR/$NAME" ;;
@@ -315,21 +504,27 @@ let
         case "$fmt" in
           deb)
             if command -v apt-get >/dev/null 2>&1; then
-              $SUDO apt-get install -y "$src"
+              # apt needs a path, not a bare name, to treat it as a file.
+              cp "$src" "$tmp/$FILE"
+              chmod 0644 "$tmp/$FILE"
+              chmod 0755 "$tmp"
+              $SUDO apt-get install -y "$tmp/$FILE"
             else
               $SUDO dpkg -i "$src"
             fi
             ;;
           rpm)
-            if   command -v dnf    >/dev/null 2>&1; then $SUDO dnf install -y "$src"
-            elif command -v yum    >/dev/null 2>&1; then $SUDO yum install -y "$src"
+            cp "$src" "$tmp/$FILE"
+            if   command -v dnf    >/dev/null 2>&1; then $SUDO dnf install -y "$tmp/$FILE"
+            elif command -v yum    >/dev/null 2>&1; then $SUDO yum install -y "$tmp/$FILE"
             elif command -v zypper >/dev/null 2>&1; then
-              $SUDO zypper --non-interactive install --allow-unsigned-rpm "$src"
-            else                                          $SUDO rpm -ivh "$src"
+              $SUDO zypper --non-interactive install --allow-unsigned-rpm "$tmp/$FILE"
+            else                                          $SUDO rpm -Uvh "$tmp/$FILE"
             fi
             ;;
           archlinux)
-            $SUDO pacman -U --noconfirm "$src"
+            cp "$src" "$tmp/$FILE"
+            $SUDO pacman -U --noconfirm "$tmp/$FILE"
             ;;
           appimage)
             mkdir -p "$INSTALL_DIR"
@@ -404,22 +599,15 @@ let
         exit 0
       fi
 
-      FORMAT_PICKED=$(pick_format) || { echo "no configured bundle for $ARCH on $OS" >&2; exit 1; }
-      FILE=$(file_for "$ARCH:$OS:$FORMAT_PICKED")
+      FORMAT_PICKED=$(pick_format) || die "no $PRODUCT bundle for $ARCH on $OS"
+      FILE=$(file_for "$PRODUCT:$ARCH:$OS:$FORMAT_PICKED")
 
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
 
       URL="$RELEASE_URL/$FILE"
       echo "Downloading $URL"
-
-      if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$URL" -o "$tmp/bundle"
-      elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$tmp/bundle" "$URL"
-      else
-        echo "need curl or wget on PATH" >&2; exit 1
-      fi
+      fetch "$URL" "$tmp/bundle" || die "cannot download $URL"
 
       verify_sha256 "$tmp/bundle" "$FILE"
 
@@ -439,18 +627,30 @@ let
 
   mkInstallPs1 =
     {
-      name,
       version,
       releaseUrl,
-      entries,
+      products,
+      defaultProduct,
     }:
+    let
+      windowsProducts = builtins.filter (p: lib.any (e: e.os == "windows") p.entries) products;
+      default =
+        if defaultProduct != null then
+          defaultProduct
+        else if builtins.length windowsProducts == 1 then
+          (lib.head windowsProducts).key
+        else
+          "";
+    in
     ''
       #!/usr/bin/env pwsh
       # Universal Windows installer generated by nix-bundle-app.
-      # MSI by default (system-wide via msiexec); pass -Format zip for a
-      # portable .exe drop in $env:LOCALAPPDATA\Programs.
+      # MSI by default (system-wide via msiexec), then the NSIS installer;
+      # -Format zip drops a portable .exe in $env:LOCALAPPDATA\Programs.
       [CmdletBinding()]
       param(
+        [Parameter(Position = 0)]
+        [string]$Product = '${default}',
         [string]$Version = '${version}',
         [string]$ReleaseUrl = $null,
         [string]$Dir     = $null,
@@ -460,10 +660,36 @@ let
       )
 
       $ErrorActionPreference = 'Stop'
-      $Name = '${name}'
+      $Products = @(${lib.concatMapStringsSep ", " (p: "'${p.key}'") windowsProducts})
+
+      if ($List) {
+        Write-Host "Configured bundles:"
+        Write-Host @'
+      ${mkListing products}
+      '@
+        exit 0
+      }
+
+      if (-not $Product) { throw "name a product: $($Products -join ', ')" }
+      if ($Products -notcontains $Product) { throw "unknown product '$Product' (one of: $($Products -join ', '))" }
+
+      function Product-Field {
+        param([string]$Key)
+        switch ($Key) {
+          ${mkPwshFieldCases "name" products}
+        }
+      }
+      function Product-Display {
+        param([string]$Key)
+        switch ($Key) {
+          ${mkPwshFieldCases "displayName" products}
+        }
+      }
+      $Name = Product-Field $Product
+      $DisplayName = Product-Display $Product
 
       if (-not $ReleaseUrl) {
-        $ReleaseUrl = '${releaseUrl}'.Replace('$' + '{VERSION}', $Version)
+        $ReleaseUrl = '${releaseUrl}'.Replace('$' + '{VERSION}', $Version.TrimStart('v'))
       }
       if (-not $Dir) {
         $Dir = Join-Path $env:LOCALAPPDATA "Programs\$Name"
@@ -474,37 +700,30 @@ let
       function Resolve-File {
         param([string]$Key)
         switch ($Key) {
-            ${mkPwshCases entries}
+          ${mkPwshCases products}
           default { return $null }
         }
       }
 
       function Has-Format {
         param([string]$F)
-        return $null -ne (Resolve-File "$Arch`:Windows`:$F")
+        return $null -ne (Resolve-File "$Product`:$Arch`:Windows`:$F")
       }
 
       function Pick-Format {
         if ($Format) {
           if (Has-Format $Format) { return $Format }
-          throw "format '$Format' is not configured for $Arch on Windows"
+          throw "format '$Format' is not configured for $Product on $Arch Windows"
         }
-        foreach ($f in @('msi','zip')) {
+        foreach ($f in @('msi','nsis','zip')) {
           if (Has-Format $f) { return $f }
         }
-        throw "no configured bundle for $Arch on Windows"
-      }
-
-      if ($List) {
-        Write-Host "Configured bundles:"
-        Write-Host @'
-      ${mkListing entries}
-      '@
-        exit 0
+        throw "no $Product bundle for $Arch on Windows"
       }
 
       if ($Uninstall) {
-        $product = Get-CimInstance Win32_Product -Filter "Name LIKE '%$Name%'" -ErrorAction SilentlyContinue
+        $product = Get-CimInstance Win32_Product -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -eq $DisplayName -or $_.Name -eq $Name } | Select-Object -First 1
         if ($product) {
           Start-Process msiexec.exe -ArgumentList "/x $($product.IdentifyingNumber) /quiet /qn /norestart" -Wait -Verb RunAs
           Write-Host "Uninstalled $Name via MSI."
@@ -518,34 +737,38 @@ let
       }
 
       $Picked = Pick-Format
-      $File   = Resolve-File "$Arch`:Windows`:$Picked"
+      $File   = Resolve-File "$Product`:$Arch`:Windows`:$Picked"
       $Tmp    = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "$Name-$(Get-Random)")
       $Bundle = Join-Path $Tmp.FullName $File
       $Url    = "$ReleaseUrl/$File"
       Write-Host "Downloading $Url"
       Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Bundle
 
-      try {
-        $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$ReleaseUrl/SHA256SUMS").Content
-        $esc  = [regex]::Escape($File)
-        $line = ($sums -split "`n") | Where-Object { $_ -match "\s$esc\s*$" } | Select-Object -First 1
-        if ($line) {
-          $expected = ($line -split '\s+')[0].ToLower()
-          $actual   = (Get-FileHash -Algorithm SHA256 $Bundle).Hash.ToLower()
-          if ($expected -ne $actual) {
-            throw "SHA256 mismatch for $File (expected $expected, got $actual)"
-          }
-          Write-Host "SHA256 verified."
-        }
-      } catch {
-        Write-Host "Skipping SHA256 verification ($($_.Exception.Message))."
+      # Refuses to go on unless SHA256SUMS lists the file with this hash.
+      $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$ReleaseUrl/SHA256SUMS").Content
+      if ($sums -is [byte[]]) { $sums = [System.Text.Encoding]::UTF8.GetString($sums) }
+      $esc  = [regex]::Escape($File)
+      $line = ($sums -split "`n") | Where-Object { $_ -match "\s\*?(\./)?$esc\s*$" } | Select-Object -First 1
+      if (-not $line) { throw "$File is not listed in SHA256SUMS" }
+      $expected = ($line -split '\s+')[0].ToLower()
+      $actual   = (Get-FileHash -Algorithm SHA256 $Bundle).Hash.ToLower()
+      if ($expected -ne $actual) {
+        throw "SHA256 mismatch for $File (expected $expected, got $actual)"
       }
+      Write-Host "SHA256 verified."
 
       switch ($Picked) {
         'msi' {
           Write-Host "Running msiexec (UAC prompt may appear)..."
-          Start-Process msiexec.exe -ArgumentList "/i `"$Bundle`" /quiet /qn /norestart" -Wait -Verb RunAs
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$Bundle`" /quiet /qn /norestart" -Wait -Verb RunAs -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "msiexec failed with exit code $($p.ExitCode)" }
           Write-Host "Installed $Name $Version via MSI."
+        }
+        'nsis' {
+          Write-Host "Running the installer (UAC prompt may appear)..."
+          $p = Start-Process $Bundle -ArgumentList '/S' -Wait -Verb RunAs -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed with exit code $($p.ExitCode)" }
+          Write-Host "Installed $Name $Version."
         }
         'zip' {
           New-Item -ItemType Directory -Path $Dir -Force | Out-Null
@@ -566,6 +789,44 @@ let
       Remove-Item -Recurse -Force $Tmp.FullName
     '';
 
+  # Writes install.sh, install.ps1 and INSTALL.md into `$out` of a
+  # runCommand; `products` are `mkProduct` results.
+  writeScripts =
+    {
+      version,
+      releaseUrl,
+      products,
+      defaultProduct,
+    }:
+    let
+      args = {
+        inherit
+          version
+          releaseUrl
+          products
+          defaultProduct
+          ;
+      };
+      hasWindows = lib.any (p: lib.any (e: e.os == "windows") p.entries) products;
+    in
+    assert lib.assertMsg (
+      defaultProduct == null || lib.any (p: p.key == defaultProduct) products
+    ) "installScripts: defaultProduct `${toString defaultProduct}` is not one of the products";
+    ''
+      cat > $out/install.sh <<'INSTALL_SH_EOF'
+      ${mkInstallSh args}
+      INSTALL_SH_EOF
+      chmod +x $out/install.sh
+      ${lib.optionalString hasWindows ''
+        cat > $out/install.ps1 <<'INSTALL_PS1_EOF'
+        ${mkInstallPs1 args}
+        INSTALL_PS1_EOF
+      ''}
+      cat > $out/INSTALL.md <<'INSTALL_MD_EOF'
+      ${mkInstallMd args}
+      INSTALL_MD_EOF
+    '';
+
   # Both curried on their own tool deps first — one `callPackage` call per
   # derivation, right where each is actually exposed, rather than this whole
   # file taking `pkgs` and baking in one fixed splice for every caller.
@@ -583,52 +844,13 @@ let
       installScripts ? true,
     }:
     let
-      entries = flattenMatrix matrix;
+      sorted = bundlesOf bundlerBundle { inherit info matrix; };
 
-      built = map (
-        e:
-        let
-          bundle = buildBundle bundlerBundle info e;
-        in
-        {
-          inherit (e)
-            targetKey
-            arch
-            os
-            format
-            ;
-          drv = bundle;
-          outFile =
-            bundle.passthru.outFile
-              or (throw "Bundle ${e.targetKey}/${e.format} lacks passthru.outFile; can't include in release");
-        }
-      ) entries;
-
-      sorted = sortEntries built;
-
-      headInfo = (lib.head built).drv.passthru.info;
+      headInfo = (lib.head sorted).drv.passthru.info;
       scriptName = headInfo.name;
       scriptVersion = headInfo.version;
 
-      installShText = mkInstallSh {
-        name = scriptName;
-        appBundleName = headInfo.appBundleName;
-        version = scriptVersion;
-        inherit releaseUrl;
-        entries = sorted;
-      };
-      installPs1Text = mkInstallPs1 {
-        name = scriptName;
-        version = scriptVersion;
-        inherit releaseUrl;
-        entries = sorted;
-      };
-      installMdText = mkInstallMd {
-        name = scriptName;
-        version = scriptVersion;
-        inherit releaseUrl;
-        entries = sorted;
-      };
+      product = mkProduct bundlerBundle scriptName { inherit info matrix; };
 
       cpLines = lib.concatMapStringsSep "\n" (b: ''
         mkdir -p "$(dirname "$out/${b.outFile}")"
@@ -663,46 +885,72 @@ let
         mkdir -p $out
         ${cpLines}
 
-        ${lib.optionalString installScripts ''
-          cat > $out/install.sh <<'INSTALL_SH_EOF'
-          ${installShText}
-          INSTALL_SH_EOF
-          chmod +x $out/install.sh
-          cat > $out/install.ps1 <<'INSTALL_PS1_EOF'
-          ${installPs1Text}
-          INSTALL_PS1_EOF
-        ''}
-
-        cat > $out/INSTALL.md <<'INSTALL_MD_EOF'
-        ${installMdText}
-        INSTALL_MD_EOF
+        ${lib.optionalString installScripts (writeScripts {
+          version = scriptVersion;
+          inherit releaseUrl;
+          products = [ product ];
+          defaultProduct = null;
+        })}
 
         ( cd $out && ${findutils}/bin/find . -type f ! -name SHA256SUMS -printf '%P\n' \
             | LC_ALL=C sort \
             | xargs ${coreutils}/bin/sha256sum -- > SHA256SUMS )
       '';
 
+  # Only the scripts (and INSTALL.md); no bundle is built. Two forms:
+  #
+  #   { info; matrix; releaseUrl; }          one product, as `release`
+  #   { releaseUrl; version; products = { <key> = { info; matrix; }
+  #       or { name; displayName ? null; entries = [ { arch; os; format; outFile; } ]; }; };
+  #     defaultProduct ? null; }             several; `install.sh <key>`
   installScripts =
-    {
-      runCommand,
-      coreutils,
-      findutils,
-    }:
+    { runCommand }:
     bundlerBundle: args:
     let
-      r = release {
-        inherit
-          runCommand
-          coreutils
-          findutils
-          ;
-      } bundlerBundle (args // { installScripts = true; });
+      multi = args ? products;
+      products =
+        if multi then
+          lib.mapAttrsToList (mkProduct bundlerBundle) args.products
+        else
+          [
+            (mkProduct bundlerBundle "single" {
+              inherit (args) matrix;
+              info = args.info or { };
+            })
+          ];
+      # The single-product key is the package name.
+      fixed =
+        if multi then
+          products
+        else
+          map (
+            p:
+            p
+            // {
+              key = utils.debName p.name;
+            }
+          ) products;
+      version =
+        if args ? version then
+          args.version
+        else
+          (lib.head (
+            bundlesOf bundlerBundle {
+              inherit (args) matrix;
+              info = args.info or { };
+            }
+          )).drv.passthru.info.version;
+      first = lib.head fixed;
     in
-    runCommand "${r.passthru.info.name}-install-scripts" { } ''
+    assert lib.assertMsg (fixed != [ ]) "installScripts: no products";
+    runCommand "${if multi then "release" else first.name}-${version}-install-scripts" { } ''
       mkdir -p $out
-      cp ${r}/install.sh $out/install.sh
-      cp ${r}/install.ps1 $out/install.ps1
-      chmod +x $out/install.sh
+      ${writeScripts {
+        inherit version;
+        releaseUrl = args.releaseUrl;
+        products = fixed;
+        defaultProduct = args.defaultProduct or null;
+      }}
     '';
 in
 {

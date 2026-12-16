@@ -328,6 +328,12 @@ Names follow the portable `[a-z_][a-z0-9_-]*` form (at most 31 characters, 20 fo
 
 Accounts are created before services are enabled or loaded. At boot, systemd orders units after `systemd-sysusers.service` through `sysinit.target`, so a unit with `User=` needs no extra ordering. Linux and macOS never delete accounts: numeric ids get reused, and files left behind by the old account would belong to whoever gets its id next; remove them with `userdel` / `groupdel` (or `dscl . -delete`) when you know nothing references them. Windows SIDs are never reused, so its installers remove the accounts they created. `addInstallingUser` reads `SUDO_USER` or `PKEXEC_UID` on linux, the console user on macOS and the user who started the installer on Windows; a graphical package manager that sets none of them adds nobody. Windows services keep running as `services.*.windows.account`, not as declared users. A per-user (`windows.scope = "perUser"`) MSI or NSIS cannot create accounts and is rejected.
 
+### Commands on `PATH` and conflicting packages (linux installer formats)
+
+`deb`, `rpm` and `archlinux` link binaries into `/usr/bin`: by default the one named after `info.name` when it exists, every binary otherwise. `info.pathBinaries = [ "my-app" "my-app-cli" ]` lists them instead (a missing one fails the build).
+
+`info.conflicts = [ "my-app-headless" ]` declares packages that cannot be installed alongside, such as a sibling product shipping the same service: deb `Conflicts`, rpm `Conflicts`, archlinux `conflicts`.
+
 ### Auto-discovered distro deps
 
 `info.autoDepends = true` (default) makes the deb/rpm/archlinux formats scan staged binaries with `patchelf --print-needed` and look each SONAME up in [`lib/lib-map.nix`](lib/lib-map.nix) (libc family, openssl, zlib, glib/gtk/qt, X11/wayland, dbus/systemd…). Discovered deps are merged with explicit `info.depends.<distro>`; auto-detected entries never replace user ones. Unknown SONAMEs are dropped silently.
@@ -388,7 +394,37 @@ packages.hello-release = bundler.release {
 
 The matrix declares each cross-compiled `drv` once + the formats to produce per target. `bundler.release` calls `bundle` for every (target, format) combo, reads `passthru.outFile` to learn each artifact's filename, hashes them, and bakes the (arch, os) → filename table into the generated scripts. No manual filename plumbing.
 
-`bundler.installScripts { … }` (same args) returns just the scripts, without the bundle artifacts — useful when you publish bundles separately.
+Every download is checked against the release's `SHA256SUMS` (`sha256sum`, `shasum -a 256` or `openssl`); a missing list, an unlisted file or a mismatch stops the installer before anything is installed.
+
+`bundler.installScripts { … }` (same args) returns just the scripts and `INSTALL.md`, without the bundle artifacts — useful when you publish bundles separately. It builds no bundle: the scripts only need each artifact's file name, read from `passthru.outFile` at evaluation time.
+
+Several products can share one script; the first argument picks one:
+
+```nix
+bundler.installScripts {
+  releaseUrl = "https://github.com/user/repo/releases/download/v\${VERSION}";
+  version = "1.0.0";
+  defaultProduct = "desktop";          # optional; else the argument is required
+  products = {
+    desktop = { info = desktopInfo; matrix = { … }; };   # names read from the bundles
+    server = {                                            # or named directly
+      name = "my-server";                                  # package name (uninstall)
+      displayName = "My Server";                           # optional; `.app` name on macOS
+      entries = [ { arch = "aarch64"; os = "darwin"; format = "pkg"; outFile = "my-server-1.0.0-arm64.pkg"; } ];
+    };
+  };
+}
+```
+
+```sh
+curl -fsSL https://github.com/user/repo/releases/latest/download/install.sh | sh -s -- server
+```
+
+```powershell
+iwr https://github.com/user/repo/releases/latest/download/install.ps1 -OutFile install.ps1; .\install.ps1 server
+```
+
+`entries` name artifacts built elsewhere (another runner, a cross build), e.g. a flake's `packages.<system>.<bundle>.passthru.outFile` evaluated for every system from one machine.
 
 ## Codesigning
 
