@@ -367,6 +367,40 @@ true
 
 
 
+## conflicts
+
+
+
+Packages that cannot be installed next to this one, such as a
+sibling product shipping the same service: deb ` Conflicts `, rpm
+` Conflicts `, archlinux ` conflicts `\. deb names are sanitized like
+the package’s own\.
+
+
+
+*Type:*
+list of string
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "my-app-headless"
+]
+```
+
+
+
 ## depends
 
 
@@ -2486,9 +2520,42 @@ drv.pname or drv.name or "app"
 
 
 
+## pathBinaries
+
+
+
+Binaries the linux installer formats (` deb `, ` rpm `, ` archlinux `)
+link into ` /usr/bin `\. ` null `: the one named after ` name ` when it
+exists, every binary otherwise\. A listed binary missing from the
+bundle fails the build\.
+
+
+
+*Type:*
+null or (list of string)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "my-app"
+  "my-app-cli"
+]
+```
+
+
+
 ## permissions
-
-
 
 What the app needs from the system, declared once\. Each format turns
 it into its own form: usage descriptions in the macOS ` Info.plist `\.
@@ -2538,6 +2605,8 @@ null
 
 
 ## permissions\.network\.local\.anyPort
+
+
 
 The app also receives on ports picked at run time (a server on a
 free port, RTP sockets), which no port list can name\. Windows: the
@@ -4747,8 +4816,6 @@ drv.version or "0.0.0"
 
 ## windows
 
-
-
 Windows-only settings for the MSI and NSIS installers\.
 
 
@@ -4789,6 +4856,8 @@ submodule
 
 
 ## windows\.arp\.comments
+
+
 
 Free text (` Comments ` / ` ARPCOMMENTS `)\.
 

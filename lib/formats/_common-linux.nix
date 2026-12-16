@@ -224,14 +224,27 @@ let
       # staged-tree level (so consumers like snap/flatpak can `cp -L` or
       # dereference safely) and at install-time on the target system, since
       # `/usr/bin/X` and `/opt/<name>/bin/X` keep the same relative distance.
-      if [ -x "$base/bin/${meta.name}" ]; then
-        ln -srf "$base/bin/${meta.name}" "${stage}/usr/bin/${meta.name}"
-      else
-        for f in "$base/bin"/*; do
-          [ -e "$f" ] || continue
-          ln -srf "$f" "${stage}/usr/bin/$(basename "$f")"
-        done
-      fi
+      ${
+        if (meta.pathBinaries or null) != null then
+          lib.concatMapStringsSep "\n" (bin: ''
+            if [ ! -e "$base/bin/${bin}" ]; then
+              echo "nix-bundle-app: pathBinaries names ${bin}, which is not in the bundle" >&2
+              exit 1
+            fi
+            ln -srf "$base/bin/${bin}" "${stage}/usr/bin/${bin}"
+          '') meta.pathBinaries
+        else
+          ''
+            if [ -x "$base/bin/${meta.name}" ]; then
+              ln -srf "$base/bin/${meta.name}" "${stage}/usr/bin/${meta.name}"
+            else
+              for f in "$base/bin"/*; do
+                [ -e "$f" ] || continue
+                ln -srf "$f" "${stage}/usr/bin/$(basename "$f")"
+              done
+            fi
+          ''
+      }
 
       ${writeSystemdUnits meta "${stage}/lib/systemd/system"}
       ${writeDesktopEntries meta stage}

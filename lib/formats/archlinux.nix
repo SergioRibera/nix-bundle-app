@@ -151,6 +151,9 @@ let
       ${lib.concatMapStrings (d: ''
         echo "optdepend = ${d}"
       '') optDeps}
+      ${lib.concatMapStrings (c: ''
+        echo "conflict = ${c}"
+      '') meta.conflicts}
     } > "$stage/.PKGINFO"
 
     ${lib.optionalString (common.needsPostScripts meta) ''
@@ -208,7 +211,7 @@ let
     depends=(${depsArr})
     ${lib.optionalString (optDeps != [ ]) "optdepends=(${optDepsArr})"}
     provides=("\''${_pkgname}=\''${pkgver}")
-    conflicts=("\''${_pkgname}")
+    conflicts=("\''${_pkgname}"${lib.concatMapStrings (c: " '${c}'") meta.conflicts})
     source=("${downloadUrl}")
     sha256sums=("$aurSha")
     ${lib.optionalString (common.needsPostScripts meta) "install=${aurPkgname}.install"}
@@ -241,6 +244,9 @@ let
       '') optDeps}
       echo "	provides = ${meta.name}=${meta.archVersion}"
       echo "	conflicts = ${meta.name}"
+      ${lib.concatMapStrings (c: ''
+        echo "	conflicts = ${c}"
+      '') meta.conflicts}
       echo "	source = ${downloadUrl}"
       echo "	sha256sums = $aurSha"
       ${lib.optionalString (common.needsPostScripts meta) ''

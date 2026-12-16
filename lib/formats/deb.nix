@@ -114,6 +114,9 @@ stdenv.mkDerivation {
       ${lib.optionalString (
         recommendsList != [ ]
       ) ''echo "Recommends: ${lib.concatStringsSep ", " recommendsList}"''}
+      ${lib.optionalString (meta.conflicts != [ ])
+        ''echo "Conflicts: ${lib.concatMapStringsSep ", " utils.debName meta.conflicts}"''
+      }
       echo "Description: ${esc description}"
     } > "$stage/DEBIAN/control"
     chmod 644 "$stage/DEBIAN/control"

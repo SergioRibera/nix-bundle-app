@@ -132,6 +132,9 @@ stdenv.mkDerivation {
       echo "AutoReqProv: no"
       [ -n "$requires_line" ] && echo "$requires_line"
       ${lib.optionalString (recs != [ ]) ''echo "Recommends: ${lib.concatStringsSep ", " recs}"''}
+      ${lib.optionalString (
+        meta.conflicts != [ ]
+      ) ''echo "Conflicts: ${lib.concatStringsSep ", " meta.conflicts}"''}
       echo
       echo "%description"
       echo "${meta.longDescription}"

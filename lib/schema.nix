@@ -1693,6 +1693,33 @@ in
       ];
     };
 
+    pathBinaries = mkOption {
+      type = types.nullOr (types.listOf types.str);
+      default = null;
+      description = ''
+        Binaries the linux installer formats (`deb`, `rpm`, `archlinux`)
+        link into `/usr/bin`. `null`: the one named after `name` when it
+        exists, every binary otherwise. A listed binary missing from the
+        bundle fails the build.
+      '';
+      example = [
+        "my-app"
+        "my-app-cli"
+      ];
+    };
+
+    conflicts = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = ''
+        Packages that cannot be installed next to this one, such as a
+        sibling product shipping the same service: deb `Conflicts`, rpm
+        `Conflicts`, archlinux `conflicts`. deb names are sanitized like
+        the package's own.
+      '';
+      example = [ "my-app-headless" ];
+    };
+
     binDir = mkOption {
       type = types.str;
       default = "bin";
