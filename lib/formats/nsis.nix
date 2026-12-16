@@ -48,7 +48,7 @@ let
 
   uninstallerName = "Uninstall.exe";
 
-  exeRel = "${meta.name}.exe";
+  exeRel = "${utils.windowsMainExecutable meta}.exe";
   # Each service runs its own binary, next to the batch file in $INSTDIR.
   installBat = services.renderWindowsBundleBat meta.services { binDir = "%~dp0"; };
   uninstallBat = services.renderWindowsUninstallBat meta.services;

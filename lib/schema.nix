@@ -1210,6 +1210,19 @@ let
 
   windowsModule = {
     options = {
+      mainExecutable = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "myapp-gui";
+        description = ''
+          Executable (without `.exe`) that the start-menu and desktop
+          shortcuts, URL protocols and file associations open. Defaults to
+          the bundle's name. Set it when the app's windowed binary is not
+          the one named after the bundle, e.g. a console command line
+          `myapp.exe` next to a windowed `myapp-gui.exe` (Windows file names
+          ignore case, so the two cannot differ only in case).
+        '';
+      };
       addToPath = mkOption {
         type = types.bool;
         default = false;

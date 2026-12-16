@@ -24,7 +24,7 @@ let
   wixComponent =
     meta:
     let
-      exe = "[INSTALLFOLDER]${meta.name}.exe";
+      exe = "[INSTALLFOLDER]${utils.windowsMainExecutable meta}.exe";
       value =
         attrs:
         "      <RegistryValue Root=\"HKCR\" Type=\"string\""
@@ -65,7 +65,7 @@ let
   nsisInstall =
     meta:
     let
-      exe = "$INSTDIR\\${meta.name}.exe";
+      exe = "$INSTDIR\\${utils.windowsMainExecutable meta}.exe";
       scheme =
         s:
         let

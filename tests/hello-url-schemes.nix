@@ -54,6 +54,18 @@ let
       info = schemeInfo;
       target = winTarget;
     }).nsi;
+
+  # A console `hello.exe` next to a windowed `hello-gui.exe`: shortcuts and
+  # URL protocols open the windowed one.
+  nsiGui =
+    (bundler.bundle {
+      drv = drvWin;
+      format = "nsis";
+      info = schemeInfo // {
+        windows.mainExecutable = "hello-gui";
+      };
+      target = winTarget;
+    }).nsi;
 in
 {
   url-schemes-deb = e2e {
@@ -128,6 +140,14 @@ in
     grep -qF 'WriteRegStr SHCTX "Software\Classes\hello" "URL Protocol" ""' "$nsi"
     grep -qF 'WriteRegStr SHCTX "Software\Classes\hello-dev" "" "URL:Hello (dev)"' "$nsi"
     grep -qF 'DeleteRegKey SHCTX "Software\Classes\hello-dev"' "$nsi"
+    touch $out
+  '';
+
+  url-schemes-nsis-main-executable = pkgs.runCommand "e2e-url-schemes-nsis-main-executable" { } ''
+    nsi=${pkgs.writeText "installer.nsi" nsiGui}
+    grep -F 'hello-gui.exe' "$nsi" | grep -qF 'Classes\hello\shell\open\command'
+    grep -F 'CreateShortCut' "$nsi" | grep -qF 'hello-gui.exe'
+    if grep -F 'CreateShortCut' "$nsi" | grep -qF '\hello.exe'; then exit 1; fi
     touch $out
   '';
 }

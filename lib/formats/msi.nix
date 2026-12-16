@@ -166,7 +166,7 @@ let
         <Shortcut Id="${id}Link"
                   Name="${esc meta.displayName}"
                   Description="${esc meta.summary}"
-                  Target="[INSTALLFOLDER]${esc meta.name}.exe"
+                  Target="[INSTALLFOLDER]${esc (utils.windowsMainExecutable meta)}.exe"
                   ${lib.optionalString hasIcon ''Icon="AppIcon.ico"''}
                   WorkingDirectory="INSTALLFOLDER"/>
         ${lib.optionalString (

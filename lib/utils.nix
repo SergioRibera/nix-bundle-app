@@ -1,6 +1,15 @@
 { lib }:
 
 rec {
+  # Executable the Windows shortcuts, URL protocols and file associations
+  # open: `windows.mainExecutable`, or the bundle's name.
+  windowsMainExecutable =
+    meta:
+    let
+      main = (meta.windows or { }).mainExecutable or null;
+    in
+    if main == null then meta.name else main;
+
   parseSystem =
     system:
     let
