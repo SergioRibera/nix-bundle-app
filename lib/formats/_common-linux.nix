@@ -272,6 +272,9 @@ let
     meta:
     {
       freshInstall ? null,
+      # Shell condition true on an upgrade whose old version's services
+      # kept running: they restart onto the new binaries.
+      upgrade ? null,
     }:
     lib.concatStrings [
       (accounts.linuxEnsure meta)
@@ -282,15 +285,27 @@ let
           ${lib.concatMapStringsSep "\n  " (
             n: ''systemctl enable --now "${n}.service" 2>/dev/null || true''
           ) (enabledServiceNames meta)}
+          ${lib.optionalString (upgrade != null) ''
+            if ${upgrade}; then
+              ${lib.concatMapStringsSep "\n    " (
+                n: ''systemctl try-restart "${n}.service" 2>/dev/null || true''
+              ) (enabledServiceNames meta)}
+            fi
+          ''}
         fi
       '')
       (udevReloadSnippet meta)
     ];
 
+  # `removing`: shell condition true only when the package goes away (not
+  # on an upgrade, where the new version's post-install runs first on rpm).
   prermSnippet =
     meta:
+    {
+      removing ? "true",
+    }:
     lib.optionalString (hasEnabledServices meta) ''
-      if command -v systemctl >/dev/null 2>&1; then
+      if ${removing} && command -v systemctl >/dev/null 2>&1; then
         ${lib.concatMapStringsSep "\n  " (n: ''
           systemctl stop "${n}.service" 2>/dev/null || true
           systemctl disable "${n}.service" 2>/dev/null || true

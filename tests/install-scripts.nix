@@ -71,6 +71,18 @@ let
     format = "rpm";
     info = pathInfo;
   };
+  serviceRpm = helpers.bundler.bundle {
+    inherit drv;
+    format = "rpm";
+    info = info // {
+      services = [
+        {
+          name = "hello-agent";
+          exec = "/opt/hello/bin/hello";
+        }
+      ];
+    };
+  };
 in
 {
   install-scripts-products =
@@ -152,4 +164,18 @@ in
         mkdir -p $out
         echo ok > $out/result
       '';
+
+  # rpm runs the new %post before the old %preun on an upgrade: the old
+  # one must not stop the service then, and the new one restarts it.
+  service-upgrade-rpm = pkgs.runCommand "service-upgrade-rpm" { nativeBuildInputs = [ pkgs.rpm ]; } ''
+    set -eu
+    f=$(echo ${serviceRpm}/*.rpm)
+    rpm -qp --scripts "$f" > scripts
+    cat scripts
+    grep -q 'if \[ "$1" = 0 \] && command -v systemctl' scripts
+    grep -q 'if \[ "$1" -ge 2 \]; then' scripts
+    grep -q 'systemctl try-restart "hello-agent.service"' scripts
+    mkdir -p $out
+    echo ok > $out/result
+  '';
 }

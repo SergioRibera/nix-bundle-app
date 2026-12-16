@@ -152,12 +152,15 @@ stdenv.mkDerivation {
       echo
       echo "%post"
       cat <<'POST_EOF'
-    ${common.postinstSnippet meta { freshInstall = ''[ "$1" = 1 ]''; }}
+    ${common.postinstSnippet meta {
+      freshInstall = ''[ "$1" = 1 ]'';
+      upgrade = ''[ "$1" -ge 2 ]'';
+    }}
     POST_EOF
       echo
       echo "%preun"
       cat <<'PREUN_EOF'
-    ${common.prermSnippet meta}
+    ${common.prermSnippet meta { removing = ''[ "$1" = 0 ]''; }}
     PREUN_EOF
       echo
       echo "%postun"

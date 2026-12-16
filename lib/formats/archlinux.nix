@@ -80,11 +80,11 @@ let
     }
     post_upgrade() {
       :
-      ${common.postinstSnippet meta { }}
+      ${common.postinstSnippet meta { upgrade = "true"; }}
     }
     pre_remove() {
       :
-      ${common.prermSnippet meta}
+      ${common.prermSnippet meta { }}
     }
     post_remove() {
       :

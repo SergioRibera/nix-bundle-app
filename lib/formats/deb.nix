@@ -133,7 +133,7 @@ stdenv.mkDerivation {
       cat > "$stage/DEBIAN/prerm" <<'DEB_PRERM_EOF'
       #!/bin/sh
       set -e
-      ${common.prermSnippet meta}
+      ${common.prermSnippet meta { }}
       exit 0
       DEB_PRERM_EOF
       cat > "$stage/DEBIAN/postrm" <<'DEB_POSTRM_EOF'
