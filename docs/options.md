@@ -2527,7 +2527,9 @@ drv.pname or drv.name or "app"
 Binaries the linux installer formats (` deb `, ` rpm `, ` archlinux `)
 link into ` /usr/bin `\. ` null `: the one named after ` name ` when it
 exists, every binary otherwise\. A listed binary missing from the
-bundle fails the build\.
+bundle fails the build\. The macOS ` pkg ` links the listed ones
+(none when ` null `) from the ` .app `’s ` Contents/MacOS ` into
+` /usr/local/bin ` after installing\.
 
 
 

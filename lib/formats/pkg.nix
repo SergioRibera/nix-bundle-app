@@ -27,7 +27,9 @@ let
   accountsPreinstall = accounts.darwinPreinstall meta;
   accountsPostinstall = accounts.darwinPostinstall meta;
   hasPreinstall = accountsPreinstall != "";
-  hasPostinstall = hasServices || accountsPostinstall != "";
+  # `pathBinaries`: commands linked into /usr/local/bin, on every shell's PATH.
+  pathBinaries = if meta.pathBinaries == null then [ ] else meta.pathBinaries;
+  hasPostinstall = hasServices || accountsPostinstall != "" || pathBinaries != [ ];
   hasScripts = hasPreinstall || hasPostinstall;
 
   # When services are present we need files at two roots (/Applications and
@@ -69,6 +71,13 @@ let
     #!/bin/sh
     # nix-bundle-app: create accounts, load launchd services
     ${accountsPostinstall}
+    ${lib.optionalString (pathBinaries != [ ]) ''
+      /bin/mkdir -p /usr/local/bin
+      ${lib.concatMapStringsSep "\n" (
+        bin:
+        ''/bin/ln -sf "/Applications/${meta.appBundleName}/Contents/MacOS/${bin}" "/usr/local/bin/${bin}"''
+      ) pathBinaries}
+    ''}
     ${lib.concatMapStringsSep "\n" (p: ''
       /bin/launchctl load -w "/Library/LaunchDaemons/${p.filename}" 2>/dev/null || true
     '') renderedServices}

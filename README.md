@@ -330,7 +330,7 @@ Accounts are created before services are enabled or loaded. At boot, systemd ord
 
 ### Commands on `PATH` and conflicting packages (linux installer formats)
 
-`deb`, `rpm` and `archlinux` link binaries into `/usr/bin`: by default the one named after `info.name` when it exists, every binary otherwise. `info.pathBinaries = [ "my-app" "my-app-cli" ]` lists them instead (a missing one fails the build).
+`deb`, `rpm` and `archlinux` link binaries into `/usr/bin`: by default the one named after `info.name` when it exists, every binary otherwise. `info.pathBinaries = [ "my-app" "my-app-cli" ]` lists them instead (a missing one fails the build); the macOS `pkg` links the listed ones from the `.app` into `/usr/local/bin`.
 
 `info.conflicts = [ "my-app-headless" ]` declares packages that cannot be installed alongside, such as a sibling product shipping the same service: deb `Conflicts`, rpm `Conflicts`, archlinux `conflicts`.
 
