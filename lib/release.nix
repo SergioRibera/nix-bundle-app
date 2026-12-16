@@ -200,7 +200,7 @@ let
   expandUrl = url: version: builtins.replaceStrings [ "\${VERSION}" ] [ version ] url;
 
   usageProduct =
-    products: defaultProduct:
+    products:
     if builtins.length products == 1 then
       ""
     else
@@ -304,7 +304,7 @@ let
         cat <<EOF
       Installer for $PRODUCTS.
 
-      Usage: install.sh${usageProduct products defaultProduct} [options]
+      Usage: install.sh${usageProduct products} [options]
         --version vX.Y.Z   pin a specific release
         --format FMT       force a configured format
         --dir DIR          install dir for tarball/zip/appimage (default: \$HOME/.local/bin)
