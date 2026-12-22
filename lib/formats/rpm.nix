@@ -19,6 +19,7 @@
   gawk,
   findutils,
   closureInfo,
+  binutils-unwrapped,
   ...
 }:
 
@@ -35,6 +36,7 @@ let
       gnused
       patchelf
       rsync
+      binutils-unwrapped
       ;
   };
   common = import ./_common-linux.nix {
@@ -105,7 +107,9 @@ stdenv.mkDerivation {
       if meta.autoDepends then
         ''
           if [ -s rpm-requires.csv ]; then
-            requires_line="Requires: $(cat rpm-requires.csv | tr ',' ' ' | tr -s ' ' | sed 's/ /, /g')"
+            # Entries may carry a version (`glibc >= 2.35`): split on
+            # the commas only.
+            requires_line="Requires: $(sed 's/,/, /g' rpm-requires.csv)"
           fi
         ''
       else

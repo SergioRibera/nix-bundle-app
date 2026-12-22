@@ -219,6 +219,11 @@ let
         setBundledRpath = meta.bundleLibs;
       }}
 
+      ${deps.glibcRequirement {
+        dirs = ''"$base/bin" "$base/lib"'';
+        floor = meta.glibcFloor;
+      }}
+
       mkdir -p "${stage}/usr/bin"
       # Relative symlinks (`../../opt/<name>/bin/<file>`) resolve both at the
       # staged-tree level (so consumers like snap/flatpak can `cp -L` or

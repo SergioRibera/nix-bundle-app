@@ -4,6 +4,7 @@
 
 let
   inherit (helpers)
+    bundler
     e2e
     pkgs
     rustInfo
@@ -29,8 +30,50 @@ in
       dpkg-deb -e "$artifact" "$tmp/CONTROL"
       grep -q "Package: ${rustName}" "$tmp/CONTROL/control"
       grep -q "Depends:" "$tmp/CONTROL/control"
+      # Without a floor: the highest version the binary needs.
+      grep -qE '^Depends:.*libc6 \(>= 2\.[0-9]+\)' "$tmp/CONTROL/control"
     '';
   };
+
+  # A floor the binary meets is the version the package declares.
+  rust-deb-glibc-floor = e2e {
+    name = "rust-deb-glibc-floor";
+    format = "deb";
+    drv = rustLinux;
+    info = rustInfo // {
+      glibcFloor = "2.99";
+    };
+    expect = "${rustName}_${rustVersion}_amd64.deb";
+    probeInputs = [ pkgs.dpkg ];
+    assertScript = ''
+      dpkg-deb -f "$artifact" Depends | grep -qF "libc6 (>= 2.99)"
+    '';
+  };
+
+  # A binary needing a newer glibc than the floor fails the bundle, naming
+  # the file and its symbols.
+  rust-glibc-floor-exceeded =
+    let
+      failed = pkgs.testers.testBuildFailure (
+        bundler.bundle {
+          drv = rustLinux;
+          format = "tar.gz";
+          info = rustInfo // {
+            glibcFloor = "2.2";
+          };
+          target = {
+            arch = "x86_64";
+            os = "linux";
+          };
+        }
+      );
+    in
+    pkgs.runCommand "rust-glibc-floor-exceeded" { } ''
+      grep -qF "${rustName} needs GLIBC_" ${failed}/testBuildFailure.log
+      grep -qF "above glibcFloor 2.2" ${failed}/testBuildFailure.log
+      grep -qE '@GLIBC_2\.[0-9]+' ${failed}/testBuildFailure.log
+      touch $out
+    '';
 
   rust-archlinux = e2e {
     name = "rust-archlinux";
@@ -152,6 +195,21 @@ in
       tmp=$(mktemp -d)
       ( cd "$tmp" && rpm2cpio "$artifact" | cpio -idm 2>/dev/null )
       test -x "$tmp/opt/${rustName}/bin/${rustName}"
+    '';
+  };
+
+  # A floor the binary meets is the version rpm requires.
+  rust-rpm-glibc-floor = e2e {
+    name = "rust-rpm-glibc-floor";
+    format = "rpm";
+    drv = rustLinux;
+    info = rustInfo // {
+      glibcFloor = "2.99";
+    };
+    expect = "${rustName}-${rustVersion}-1.x86_64.rpm";
+    probeInputs = [ pkgs.rpm ];
+    assertScript = ''
+      rpm -qp --dbpath "$TMPDIR/rpmdb" --requires "$artifact" | grep -qxF "glibc >= 2.99"
     '';
   };
 }

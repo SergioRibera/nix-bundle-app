@@ -1614,6 +1614,25 @@ in
       '';
     };
 
+    glibcFloor = mkOption {
+      type = types.nullOr (types.strMatching "[0-9]+\\.[0-9]+");
+      default = null;
+      description = ''
+        Oldest glibc the Linux bundles run on. The binaries and the
+        libraries bundled with them use the target system's glibc, so a
+        `GLIBC_` symbol version above this fails the build, naming the
+        file and its symbols. Build against an old enough glibc to meet
+        it (nixpkgs links against its own, usually newer than the
+        distributions the packages are for).
+
+        `deb`, `rpm` and `archlinux` declare the version on glibc's
+        package (`libc6 (>= 2.35)`, `glibc >= 2.35`, `glibc>=2.35`) when
+        `autoDepends` adds it. `null`: nothing fails, and the packages
+        declare the highest version the staged files need.
+      '';
+      example = "2.35";
+    };
+
     bundleLibs = mkOption {
       type = types.bool;
       default = true;

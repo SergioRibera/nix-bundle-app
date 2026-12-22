@@ -1807,6 +1807,45 @@ string
 
 
 
+## glibcFloor
+
+
+
+Oldest glibc the Linux bundles run on\. The binaries and the
+libraries bundled with them use the target system’s glibc, so a
+` GLIBC_ ` symbol version above this fails the build, naming the
+file and its symbols\. Build against an old enough glibc to meet
+it (nixpkgs links against its own, usually newer than the
+distributions the packages are for)\.
+
+` deb `, ` rpm ` and ` archlinux ` declare the version on glibc’s
+package (` libc6 (>= 2.35) `, ` glibc >= 2.35 `, ` glibc>=2.35 `) when
+` autoDepends ` adds it\. ` null `: nothing fails, and the packages
+declare the highest version the staged files need\.
+
+
+
+*Type:*
+null or string matching the pattern \[0-9]+\\\.\[0-9]+
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"2.35"
+```
+
+
+
 ## groups
 
 
@@ -2522,8 +2561,6 @@ drv.pname or drv.name or "app"
 
 ## pathBinaries
 
-
-
 Binaries the linux installer formats (` deb `, ` rpm `, ` archlinux `)
 link into ` /usr/bin `\. ` null `: the one named after ` name ` when it
 exists, every binary otherwise\. A listed binary missing from the
@@ -2558,6 +2595,8 @@ null
 
 
 ## permissions
+
+
 
 What the app needs from the system, declared once\. Each format turns
 it into its own form: usage descriptions in the macOS ` Info.plist `\.
@@ -4789,8 +4828,6 @@ null
 
 ## version
 
-
-
 Semantic version\. Appears in manifest fields and bundle filenames\.
 
 
@@ -4817,6 +4854,8 @@ drv.version or "0.0.0"
 
 
 ## windows
+
+
 
 Windows-only settings for the MSI and NSIS installers\.
 

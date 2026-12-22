@@ -20,6 +20,7 @@
   gawk,
   findutils,
   closureInfo,
+  binutils-unwrapped,
   ...
 }:
 
@@ -41,6 +42,7 @@ let
       gnused
       patchelf
       rsync
+      binutils-unwrapped
       ;
   };
   common = import ./_common-linux.nix {

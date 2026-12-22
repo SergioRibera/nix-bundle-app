@@ -9,6 +9,9 @@
   gnused,
   patchelf,
   rsync,
+  # readelf, for the glibc symbol versions of Linux bundles; formats
+  # without Linux binaries leave it out.
+  binutils-unwrapped ? null,
 }:
 
 let
@@ -264,6 +267,57 @@ let
       done
     '';
 
+  # The highest `GLIBC_` symbol version any ELF file under `dirs` (shell
+  # words) requires, in `$__glibc_needed` (empty when none requires one),
+  # and the version the package declares, in `$__glibc_declared`: `floor`
+  # when set, else the one found. With `floor`, a file requiring a newer
+  # version fails the build, naming the file and its symbols: the target
+  # system's glibc is what runs the binaries, and a newer symbol version
+  # makes them fail to start there.
+  glibcRequirement =
+    {
+      dirs,
+      floor ? null,
+    }:
+    let
+      readelf = "${binutils-unwrapped}/bin/readelf";
+    in
+    ''
+      __gr_report=$(mktemp)
+      for __gr_dir in ${dirs}; do
+        [ -d "$__gr_dir" ] || continue
+        while IFS= read -r -d "" __gr_f; do
+          ${file}/bin/file -b "$__gr_f" | ${gnugrep}/bin/grep -q "ELF" || continue
+          __gr_v=$( (${readelf} -V -W "$__gr_f" 2>/dev/null || true) \
+            | (${gnugrep}/bin/grep -o 'Name: GLIBC_[0-9][0-9.]*' || true) \
+            | ${gnused}/bin/sed 's/^Name: GLIBC_//' | sort -V | tail -n 1)
+          [ -n "$__gr_v" ] || continue
+          printf '%s\t%s\n' "$__gr_v" "$__gr_f" >> "$__gr_report"
+        done < <(find "$__gr_dir" -type f -print0)
+      done
+      __glibc_needed=$(cut -f1 "$__gr_report" | sort -V | tail -n 1)
+      __glibc_declared="$__glibc_needed"
+      ${lib.optionalString (floor != null) ''
+        __glibc_declared=${lib.escapeShellArg floor}
+        __gr_newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+        __gr_failed=0
+        while IFS=$'\t' read -r __gr_v __gr_f; do
+          __gr_newer "$__gr_v" "$__glibc_declared" || continue
+          __gr_failed=1
+          echo "nix-bundle-app: $(basename "$__gr_f") needs GLIBC_$__gr_v, above glibcFloor $__glibc_declared:" >&2
+          { ${readelf} --dyn-syms -W "$__gr_f" || true; } \
+            | { ${gnugrep}/bin/grep -o '[^ ]*@GLIBC_[0-9][0-9.]*' || true; } | sort -u \
+            | while IFS= read -r __gr_sym; do
+                if __gr_newer "''${__gr_sym##*@GLIBC_}" "$__glibc_declared"; then
+                  echo "  $__gr_sym" >&2
+                fi
+              done
+        done < "$__gr_report"
+        [ "$__gr_failed" = 0 ] || exit 1
+      ''}
+      rm -f "$__gr_report"
+    '';
+
   patchDarwinBinaries = binDir: ''
     have_tool() { command -v "$1" >/dev/null 2>&1; }
     if ! have_tool install_name_tool; then
@@ -413,6 +467,16 @@ let
     }:
     let
       userList = lib.concatMapStrings (s: s + "\n") userDeps;
+      # glibc's package with the version `glibcRequirement` declared
+      # (`$__glibc_declared`, set while staging).
+      glibcPkg = libMap."libc.so.6".${kind};
+      glibcVersioned =
+        {
+          deb = "${glibcPkg} (>= $__gr_declared)";
+          rpm = "${glibcPkg} >= $__gr_declared";
+          archlinux = "${glibcPkg}>=$__gr_declared";
+        }
+        .${kind};
     in
     ''
       cat > libmap-${kind}.tsv <<'LIBMAP_EOF'
@@ -436,9 +500,17 @@ let
         'NR==FNR { if (NF==2) m[$1]=$2; next } m[$0] { print m[$0] }' \
         libmap-${kind}.tsv sonames.tmp \
         | sort -u > auto-deps.tmp
+      __gr_declared=''${__glibc_declared:-}
       cat user-deps-${kind}.txt auto-deps.tmp \
         | ${gnused}/bin/sed 's/^ *//;s/ *$//' \
-        | ${gnugrep}/bin/grep -v '^$' \
+        | { ${gnugrep}/bin/grep -v '^$' || true; } \
+        | while IFS= read -r __dep; do
+            if [ -n "$__gr_declared" ] && [ "$__dep" = ${lib.escapeShellArg glibcPkg} ]; then
+              printf '%s\n' "${glibcVersioned}"
+            else
+              printf '%s\n' "$__dep"
+            fi
+          done \
         | sort -u \
         | ${coreutils}/bin/paste -sd, - > "${outFile}"
     '';
@@ -452,6 +524,7 @@ in
     copyDarwinLibs
     copyWindowsDlls
     patchLinuxBinaries
+    glibcRequirement
     patchDarwinBinaries
     verifyStagedBinaries
     patchDarwinLibs
