@@ -35,6 +35,11 @@ let
     releaseUrl = "file://@RELEASE@/v\${VERSION}";
     version = "1.2.3";
     defaultProduct = "app";
+    # Shared ones; `tool` replaces the host's with its own.
+    notices = {
+      windows = "Windows builds are a preview: it's 'not' final";
+      ${hostOs} = "shared host notice";
+    };
     products = {
       app = {
         name = "demo-app";
@@ -56,6 +61,7 @@ let
       };
       tool = {
         name = "demo-tool";
+        notices.${hostOs} = "the tool's ${hostOs} build is a preview";
         entries = [
           {
             arch = hostArch;
@@ -139,11 +145,25 @@ in
         grep -q SHA256SUMS err
 
         (cd "$rel" && sha256sum -- *.tar.gz > SHA256SUMS)
-        sh install.sh tool --dir "$PWD/bin"
+        sh install.sh tool --dir "$PWD/bin" 2>err
         [ "$("$PWD/bin/demo-tool")" = tool ]
-        # The default product.
-        sh install.sh --dir "$PWD/bin"
+        # The product's own notice replaces the shared one for its OS.
+        grep -qx "note: the tool's ${hostOs} build is a preview" err
+        if grep -q "shared host notice" err; then exit 1; fi
+        # The default product, with the shared notice.
+        sh install.sh --dir "$PWD/bin" 2>err
         [ "$("$PWD/bin/demo-app")" = app ]
+        grep -qx 'note: shared host notice' err
+        # Windows notices reach install.ps1 (quotes doubled) and INSTALL.md.
+        grep -qF "'app' { return 'Windows builds are a preview: it'''s '''not''' final' }" ${installers}/install.ps1
+        grep -qF 'Write-Warning $Notice' ${installers}/install.ps1
+        grep -qF "app on Windows: Windows builds are a preview: it's 'not' final" ${installers}/INSTALL.md
+        grep -qF "tool on ${
+          if hostOs == "darwin" then "Darwin" else "Linux"
+        }: the tool's" ${installers}/INSTALL.md
+        # `tool` ships nothing for Windows, so it gets no Windows notice.
+        if grep -q "tool on Windows" ${installers}/INSTALL.md; then exit 1; fi
+        if grep -q "'tool' { return" ${installers}/install.ps1; then exit 1; fi
         sh install.sh --list | grep -q 'tool .* tar.gz -> demo-tool-1.2.3'
         if sh install.sh nope 2>err; then exit 1; fi
         grep -q "unknown product" err

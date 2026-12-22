@@ -426,6 +426,16 @@ iwr https://github.com/user/repo/releases/latest/download/install.ps1 -OutFile i
 
 `entries` name artifacts built elsewhere (another runner, a cross build), e.g. a flake's `packages.<system>.<bundle>.passthru.outFile` evaluated for every system from one machine.
 
+`notices` (on `release` and `installScripts`, and per product) prints a line on one OS before anything is downloaded, and lists it in `INSTALL.md`; a product's own notice replaces the shared one for that OS, and a product gets none for an OS it ships nothing for:
+
+```nix
+bundler.installScripts {
+  # …
+  notices.darwin = "The macOS build is a preview.";
+  products.server = { /* … */ notices.windows = "The Windows server is a preview: run it with --preview."; };
+}
+```
+
 ## Codesigning
 
 Secrets (private keys, p12 passwords) cannot safely live in `/nix/store`, so the actual signing runs **after** `nix build`. Each format checks `info.signing.<os>.enable`; when true, a turnkey `sign.sh` lands next to the artifact. You run it with secrets passed via env vars:

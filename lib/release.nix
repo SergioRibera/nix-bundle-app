@@ -152,6 +152,7 @@ let
     assert lib.assertMsg (
       builtins.match "[a-z0-9][a-z0-9_-]*" key != null
     ) "installScripts: product key `${key}` must match [a-z0-9][a-z0-9_-]*";
+    assert checkNotices "product ${key}" (p.notices or { });
     {
       inherit
         key
@@ -159,9 +160,73 @@ let
         displayName
         entries
         ;
+      notices = p.notices or { };
       debName = utils.debName name;
       appBundleName = "${displayName}.app";
     };
+
+  # Notices, keyed by OS: a line the installers print before downloading
+  # anything (e.g. "the Windows build is a preview").
+  noticeOses = [
+    "linux"
+    "darwin"
+    "windows"
+  ];
+  checkNotices =
+    what: notices:
+    lib.assertMsg
+      (
+        lib.all (os: lib.elem os noticeOses) (builtins.attrNames notices)
+        && lib.all builtins.isString (builtins.attrValues notices)
+      )
+      "installScripts: ${what}: notices must be strings keyed by ${lib.concatStringsSep ", " noticeOses}";
+
+  # `uname -s` of an OS, as `case` patterns of the shell installer.
+  unamePatterns =
+    os:
+    {
+      "linux" = [ "Linux" ];
+      "darwin" = [ "Darwin" ];
+      "windows" = [
+        "MINGW*"
+        "MSYS*"
+        "CYGWIN*"
+        "Windows*"
+      ];
+    }
+    .${os};
+
+  # Single-quoted literals: `'` closes, is escaped and reopens in sh; is
+  # doubled in PowerShell.
+  shQuote = text: "'" + builtins.replaceStrings [ "'" ] [ "'\\''" ] text + "'";
+  pwshQuote = text: "'" + builtins.replaceStrings [ "'" ] [ "''" ] text + "'";
+
+  mkNoticeCases =
+    products:
+    lib.concatMapStringsSep "\n    " (
+      p:
+      lib.concatMapStringsSep "\n    " (
+        os:
+        "${
+          lib.concatMapStringsSep "|" (u: "${p.key}:${u}") (unamePatterns os)
+        }) printf '%s\\n' ${shQuote p.notices.${os}} ;;"
+      ) (builtins.attrNames p.notices)
+    ) products;
+
+  mkPwshNoticeCases =
+    products:
+    lib.concatMapStringsSep "\n    " (p: "'${p.key}' { return ${pwshQuote p.notices.windows} }") (
+      builtins.filter (p: p.notices ? windows) products
+    );
+
+  mkNoticeList =
+    products:
+    lib.concatMapStringsSep "\n" (
+      p:
+      lib.concatMapStringsSep "\n" (os: "- ${p.key} on ${osToUname os}: ${p.notices.${os}}") (
+        builtins.attrNames p.notices
+      )
+    ) products;
 
   entryKey = p: e: "${p.key}:${archToUname e.arch}:${osToUname e.os}:${e.format}";
 
@@ -247,6 +312,13 @@ let
         e:
         "| ${e.product.key} | ${archToUname e.arch} | ${osToUname e.os} | `${e.format}` | [`${e.outFile}`](${url}/${e.outFile}) |";
       table = lib.concatMapStringsSep "\n" tableRow all;
+      notices = mkNoticeList products;
+      noticeBlock = lib.optionalString (notices != "") ''
+        ### Notes
+
+        ${notices}
+
+      '';
     in
     ''
       ## Install ${title}
@@ -259,7 +331,7 @@ let
 
       The installer auto-detects your distro and picks the best matching package — `.deb`, `.rpm`, `.pkg.tar.zst`, `.pkg`, `.msi`, or a tarball fallback — and checks it against [`SHA256SUMS`](${url}/SHA256SUMS) before installing.
 
-      ### Bundles in this release
+      ${noticeBlock}### Bundles in this release
 
       | Product | Arch | OS | Format | File |
       |---------|------|----|--------|------|
@@ -602,6 +674,15 @@ let
       FORMAT_PICKED=$(pick_format) || die "no $PRODUCT bundle for $ARCH on $OS"
       FILE=$(file_for "$PRODUCT:$ARCH:$OS:$FORMAT_PICKED")
 
+      notice_of() {
+        case "$1" in
+          ${mkNoticeCases products}
+          *) ;;
+        esac
+      }
+      NOTICE=$(notice_of "$PRODUCT:$OS")
+      [ -z "$NOTICE" ] || printf 'note: %s\n' "$NOTICE" >&2
+
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
 
@@ -738,6 +819,16 @@ let
 
       $Picked = Pick-Format
       $File   = Resolve-File "$Product`:$Arch`:Windows`:$Picked"
+
+      function Product-Notice {
+        param([string]$Key)
+        switch ($Key) {
+          ${mkPwshNoticeCases products}
+          default { return $null }
+        }
+      }
+      $Notice = Product-Notice $Product
+      if ($Notice) { Write-Warning $Notice }
       $Tmp    = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "$Name-$(Get-Random)")
       $Bundle = Join-Path $Tmp.FullName $File
       $Url    = "$ReleaseUrl/$File"
@@ -797,21 +888,31 @@ let
       releaseUrl,
       products,
       defaultProduct,
+      notices ? { },
     }:
     let
       args = {
         inherit
           version
           releaseUrl
-          products
           defaultProduct
           ;
+        # A product's own notices win over the shared ones; only OSes the
+        # product ships for keep one.
+        products = map (
+          p:
+          p
+          // {
+            notices = lib.filterAttrs (os: _: lib.any (e: e.os == os) p.entries) (notices // p.notices);
+          }
+        ) products;
       };
       hasWindows = lib.any (p: lib.any (e: e.os == "windows") p.entries) products;
     in
     assert lib.assertMsg (
       defaultProduct == null || lib.any (p: p.key == defaultProduct) products
     ) "installScripts: defaultProduct `${toString defaultProduct}` is not one of the products";
+    assert checkNotices "notices" notices;
     ''
       cat > $out/install.sh <<'INSTALL_SH_EOF'
       ${mkInstallSh args}
@@ -842,6 +943,7 @@ let
       releaseUrl,
       matrix,
       installScripts ? true,
+      notices ? { },
     }:
     let
       sorted = bundlesOf bundlerBundle { inherit info matrix; };
@@ -890,6 +992,7 @@ let
           inherit releaseUrl;
           products = [ product ];
           defaultProduct = null;
+          inherit notices;
         })}
 
         ( cd $out && ${findutils}/bin/find . -type f ! -name SHA256SUMS -printf '%P\n' \
@@ -903,6 +1006,10 @@ let
   #   { releaseUrl; version; products = { <key> = { info; matrix; }
   #       or { name; displayName ? null; entries = [ { arch; os; format; outFile; } ]; }; };
   #     defaultProduct ? null; }             several; `install.sh <key>`
+  #
+  # Both take `notices ? { linux|darwin|windows = "…"; }`, printed by the
+  # installers on that OS before anything is downloaded; a product's own
+  # `notices` win over these.
   installScripts =
     { runCommand }:
     bundlerBundle: args:
@@ -950,6 +1057,7 @@ let
         releaseUrl = args.releaseUrl;
         products = fixed;
         defaultProduct = args.defaultProduct or null;
+        notices = args.notices or { };
       }}
     '';
 in
